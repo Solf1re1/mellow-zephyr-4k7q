@@ -11,7 +11,7 @@
     { title: 'Photos', theme: 'dark', x: 0.43, y: 0.34, w: 0.34, h: 0.4 },
     { title: 'Music', theme: 'light', x: 0.63, y: 0.13, w: 0.24, h: 0.22 },
   ];
-  const DOCK_COLORS = ['#3b82f6', '#9ca3af', '#f59e0b', '#22c55e', '#ef4444', '#a855f7'];
+  const DOCK_COLORS = ['#0067c0', '#2b88d8', '#8764b8', '#498205', '#c42b1c', '#0099bc'];
 
   function el(tag, className, parent) {
     const node = document.createElement(tag);
@@ -35,10 +35,10 @@
     const windows = WINDOWS.map((spec, i) => {
       const win = el('div', `demo-window ${spec.theme}`);
       const bar = el('div', 'bar', win);
-      el('i', '', bar);
-      el('i', '', bar);
-      el('i', '', bar);
       el('b', '', bar).textContent = spec.title;
+      for (const [cls, icon] of [['min', 'win-min'], ['max', 'win-max'], ['close', 'close']]) {
+        el('span', `cap ${cls}`, bar).innerHTML = `<svg viewBox="0 0 24 24"><use href="#i-${icon}" /></svg>`;
+      }
       win.dataset.id = String(i + 1);
       win.style.left = `${Math.round(spec.x * innerWidth)}px`;
       win.style.top = `${Math.round(spec.y * innerHeight)}px`;

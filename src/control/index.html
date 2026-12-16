@@ -74,6 +74,14 @@
               <span class="label">How much collects</span><output data-for="depth"></output>
               <input type="range" data-setting="depth" min="0" max="1" step="0.01" />
             </label>
+            <label class="slider">
+              <span class="label">Fall speed</span><output data-for="speed"></output>
+              <input type="range" data-setting="speed" min="0.3" max="2.5" step="0.05" />
+            </label>
+            <label class="slider">
+              <span class="label">Opacity</span><output data-for="opacity"></output>
+              <input type="range" data-setting="opacity" min="0.15" max="1" step="0.01" />
+            </label>
           </div>
           <p id="live-note" class="note" hidden>Intensity and wind are coming from the live weather.</p>
         </section>
@@ -85,18 +93,62 @@
               <span><b>Collect on windows</b><small>Snow piles up, leaves settle, rain beads on the glass</small></span>
               <input type="checkbox" data-setting="collectOnWindows" />
             </label>
+            <label class="toggle">
+              <span><b>Snow behind windows</b><small>Keep falling weather behind windows instead of over them</small></span>
+              <input type="checkbox" data-setting="behindWindows" />
+            </label>
+            <label class="toggle">
+              <span><b>Snow behind taskbar</b><small>Keep ground snow and falling weather behind your taskbar</small></span>
+              <input type="checkbox" data-setting="behindTaskbar" />
+            </label>
+            <label class="toggle">
+              <span><b>Drifting clouds</b><small>Soft layered clouds drifting at different speeds across the top of your screen</small></span>
+              <input type="checkbox" data-setting="clouds" />
+            </label>
+            <label class="toggle">
+              <span><b>Sun &amp; moon</b><small>Glowing sun by day and lunar-phase moon with twinkling stars at night</small></span>
+              <input type="checkbox" data-setting="sunMoon" />
+            </label>
             <div class="toggle" id="dock-row">
-              <span><b>Collect on the Dock</b><small id="dock-note"></small></span>
+              <span><b id="dock-title">Stack on taskbar</b><small id="dock-note">Snow piles up and leaves settle on top of the taskbar</small></span>
               <button id="dock-allow" class="button small" type="button" hidden>Allow…</button>
-              <input type="checkbox" data-setting="collectOnDock" aria-label="Collect on the Dock" />
+              <input type="checkbox" data-setting="collectOnDock" aria-label="Stack on taskbar" />
             </div>
             <label class="toggle">
               <span><b>Umbrella cursor</b><small>Rain and snow part around your mouse pointer</small></span>
               <input type="checkbox" data-setting="umbrella" />
             </label>
             <label class="toggle">
+              <span><b>Mouse wind</b><small>Moving your mouse swirls nearby snow and leaves</small></span>
+              <input type="checkbox" data-setting="mouseWind" />
+            </label>
+            <label class="toggle">
               <span><b>Snowplow</b><small>Clears deep snow off the bottom of the screen</small></span>
               <input type="checkbox" data-setting="plow" />
+            </label>
+            <label class="toggle">
+              <span><b>Icicles on ledges</b><small>Translucent icicles form under snow-covered windows</small></span>
+              <input type="checkbox" data-setting="icicles" />
+            </label>
+            <label class="toggle">
+              <span><b>Santa’s sleigh</b><small>Classic animated sleigh &amp; reindeer flying across the sky</small></span>
+              <input type="checkbox" data-setting="santa" />
+            </label>
+            <label class="toggle">
+              <span><b>Festive stars &amp; ornaments</b><small>Mixes twinkling stars and ornaments into falling snow</small></span>
+              <input type="checkbox" data-setting="ornaments" />
+            </label>
+            <label class="toggle">
+              <span><b>Rainbow snow</b><small>Iridescent pastel shimmer on snowflakes</small></span>
+              <input type="checkbox" data-setting="rainbow" />
+            </label>
+            <label class="toggle">
+              <span><b>Frosty screen border</b><small>Soft icy frost vignette around the edges of your screen</small></span>
+              <input type="checkbox" data-setting="frost" />
+            </label>
+            <label class="toggle">
+              <span><b>Lingering ground snow</b><small>Snow at the bottom of the screen sticks around much longer after snow stops</small></span>
+              <input type="checkbox" data-setting="keepGroundSnow" />
             </label>
             <label class="toggle">
               <span><b>Lightning flashes</b><small>Soft, occasional flashes during storms</small></span>
@@ -121,6 +173,14 @@
             <label class="toggle">
               <span><b>Pause on battery</b><small>Stops the weather while unplugged</small></span>
               <input type="checkbox" data-setting="pauseOnBattery" />
+            </label>
+            <label class="toggle">
+              <span><b>Pause on mouse move</b><small>Temporarily hides falling weather while moving the mouse</small></span>
+              <input type="checkbox" data-setting="pauseOnMouse" />
+            </label>
+            <label class="toggle">
+              <span><b>Pause while typing</b><small>Temporarily pauses falling weather during keyboard input</small></span>
+              <input type="checkbox" data-setting="pauseOnKey" />
             </label>
             <label class="toggle">
               <span><b>Battery-friendly frame rate</b><small>30 fps instead of 60</small></span>
@@ -203,7 +263,7 @@
       </main>
 
       <footer class="footer">
-        <button id="snowman" class="button" type="button">☃️ Build a snowman</button>
+        <button id="snowman" class="button" type="button"><svg class="icon" viewBox="0 0 24 24"><use href="#i-snowman" /></svg>Build a snowman</button>
         <button id="sweep" class="button" type="button">Sweep everything away</button>
         <button id="plow" class="button" type="button">Send the snowplow</button>
         <span class="spacer"></span>
@@ -250,6 +310,12 @@
       <symbol id="i-pin" viewBox="0 0 24 24">
         <path d="M12 21s-6-5.6-6-10.5a6 6 0 0 1 12 0C18 15.4 12 21 12 21z" />
         <circle cx="12" cy="10.5" r="2" />
+      </symbol>
+      <symbol id="i-snowman" viewBox="0 0 24 24">
+        <circle cx="12" cy="6.4" r="2.8" />
+        <path d="M12 9.2v1.6" />
+        <path d="M8 20a4 4 0 0 1 8 0z" />
+        <path d="M10.5 5.9h.01M13.5 5.9h.01" />
       </symbol>
     </svg>
 

@@ -66,7 +66,7 @@
     document.body.classList.toggle('collapsed', Boolean(state.panelCollapsed));
     if (state.panelCollapsed) document.body.classList.remove('leaving');
 
-    $('#pause').textContent = s.paused ? '▶️' : '⏸';
+    $('#pause-icon').setAttribute('href', s.paused ? '#i-play' : '#i-pause');
     $('#place').textContent = state.weather ? `${state.weather.location.name} · ${Math.round(state.weather.temperature)}°` : 'Panefall';
     const weather = state.scene.weather;
     if (weather !== engine.settings.weather) engine.setSettings({ weather, intensity: Math.max(0.45, state.scene.intensity || 0) });
@@ -86,7 +86,12 @@
 
     const play = $('#play');
     play.classList.toggle('on', Boolean(state.playMode));
-    play.textContent = state.playMode ? '✋ Stop playing (esc)' : '🧤 Play with the weather';
+    $('#play-icon').setAttribute('href', state.playMode ? '#i-stop' : '#i-play');
+    $('#play-label').textContent = state.playMode ? 'Stop playing (esc)' : 'Play with the weather';
+
+    const winKeys = state.platform !== 'darwin';
+    $('#tip-snowman').textContent = winKeys ? 'Ctrl+Alt+M' : '⌃⌥M';
+    $('#tip-play').textContent = winKeys ? 'Ctrl+Alt+H' : '⌃⌥H';
 
     renderMusic(state.nowPlaying);
   }
@@ -104,8 +109,8 @@
     $('#transport').hidden = !np || !canControl;
     $('#browser-actions').hidden = !browser;
     $('#enable-keys').hidden = !browser || canControl;
-    $('#enable-keys').textContent = state.settings.mediaKeys ? '🔓 Allow control…' : '🎛 Control it from here';
-    $('#playpause').textContent = browser ? '⏯' : np && np.playing ? '⏸' : '▶️';
+    $('#enable-keys').textContent = state.settings.mediaKeys ? 'Allow control…' : 'Control it from here';
+    $('#playpause-icon').setAttribute('href', browser ? '#i-playpause' : np && np.playing ? '#i-pause' : '#i-play');
   }
 
   function paintSliders() {
@@ -184,7 +189,7 @@
   $('#open-control').addEventListener('click', () => api.command('openControlCenter'));
   $('#quit').addEventListener('click', () => api.command('quit'));
 
-  // Everything pops in each time the panel opens.
+  // Everything slides in each time the panel opens.
   function enter() {
     document.body.classList.remove('leaving');
     const panel = $('#panel');

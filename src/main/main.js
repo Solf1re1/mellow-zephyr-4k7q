@@ -13,12 +13,14 @@ const {
   globalShortcut,
   ipcMain,
   nativeImage,
+  nativeTheme,
   powerMonitor,
   screen,
   shell,
   systemPreferences,
 } = require('electron');
 const path = require('path');
+const uiBackground = () => (nativeTheme.shouldUseDarkColors ? '#202020' : '#f3f3f3');
 const settingsStore = require('./settings');
 const MacWindowTracker = require('./mac-tracker');
 const media = require('./media');
@@ -456,7 +458,7 @@ function openControlCenter() {
     titleBarStyle: isMac ? 'hiddenInset' : 'default',
     vibrancy: isMac ? 'under-window' : undefined,
     visualEffectState: isMac ? 'active' : undefined,
-    backgroundColor: isMac ? '#00000000' : '#17191f',
+    backgroundColor: isMac ? '#00000000' : uiBackground(),
     webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true },
   });
   control.loadFile(path.join(__dirname, '..', 'control', 'index.html'));
@@ -513,7 +515,7 @@ function showPanel() {
       alwaysOnTop: true,
       vibrancy: isMac ? 'popover' : undefined,
       visualEffectState: isMac ? 'active' : undefined,
-      backgroundColor: isMac ? '#00000000' : '#1b1e27',
+      backgroundColor: isMac ? '#00000000' : uiBackground(),
       webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true },
     });
     panel.setAlwaysOnTop(true, 'floating');

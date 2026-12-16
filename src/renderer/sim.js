@@ -59,10 +59,25 @@
     wind: 0.15,
     size: 1,
     depth: 0.5,
+    speed: 1,
+    opacity: 1,
     collectOnWindows: true,
     collectOnDock: true,
+    behindWindows: false,
+    behindTaskbar: true,
+    clouds: false,
+    sunMoon: true,
     plow: true,
     lightning: true,
+    umbrella: true,
+    mouseWind: false,
+    santa: false,
+    icicles: false,
+    ornaments: false,
+    frost: false,
+    rainbow: false,
+    keepGroundSnow: true,
+    location: null, // { name, region, country, latitude, longitude } — used for sun/moon position
   };
 
   const rand = (a, b) => a + Math.random() * (b - a);
@@ -100,9 +115,9 @@
   }
 
   function pileHeight(kind, depth) {
-    const windowPile = 6 + 20 * depth;
-    if (kind === 'ground') return 4 + 14 * depth;
-    if (kind === 'dock') return windowPile * 0.65;
+    const windowPile = 6 + 34 * depth;
+    if (kind === 'ground') return 8 + 110 * depth;
+    if (kind === 'dock') return windowPile * 0.75;
     return windowPile;
   }
 
@@ -186,9 +201,10 @@
   }
 
   class Surface {
-    constructor(key, kind, x, y, w, maxH) {
+    constructor(key, kind, x, y, w, maxH, hang = false) {
       this.key = key;
       this.kind = kind; // 'window' | 'dock' | 'ground'
+      this.hang = hang; // true for a top taskbar: the pile hangs below its ledge
       this.maxH = maxH;
       this.spill = [0, 0]; // snow about to tip over the left / right end, in column-height units
       this.dirty = false;
@@ -229,6 +245,11 @@
       const c = this.col(x);
       return c >= 0 && c < this.n && this.vis[c] === 1;
     }
+
+    /** Screen y of a point h pixels into the pile (above the ledge normally, below a hanging ledge). */
+    edgeY(h) {
+      return this.hang ? this.y + h : this.y - h;
+    }
   }
 
   class Engine {
@@ -268,11 +289,34 @@
       this.flakeSprite = makeFlakeSprite();
       this.beadSprite = makeBeadSprite();
       this.plow = new global.PanefallPlow(this);
+      this.pointerVel = { vx: 0, vy: 0, at: 0 };
+      this.santa = { active: false, x: -200, y: 90, dir: 1, cooldown: 3 };
+      this.clouds = [];
+      this.stars = [];
+      this.desktop = null;
+      this.celestial = null;
+      this.cloudSprites = [1, 2, 3].map((n) => {
+        const img = new Image();
+        img.src = `../../assets/cloud${n}.png`;
+        return img;
+      });
     }
 
     /** The mouse pointer in local coordinates, or null. Weather parts around it like an umbrella. */
     setPointer(point) {
-      this.pointer = point && Number.isFinite(point.x) && Number.isFinite(point.y) ? { x: point.x, y: point.y } : null;
+      const next = point && Number.isFinite(point.x) && Number.isFinite(point.y) ? { x: point.x, y: point.y } : null;
+      const now = performance.now();
+      if (next && this.pointer && this.pointerVel.at) {
+        const dt = Math.max(0.016, (now - this.pointerVel.at) / 1000);
+        this.pointerVel = {
+          vx: clamp((next.x - this.pointer.x) / dt, -1400, 1400),
+          vy: clamp((next.y - this.pointer.y) / dt, -1400, 1400),
+          at: now,
+        };
+      } else {
+        this.pointerVel = { vx: 0, vy: 0, at: now };
+      }
+      this.pointer = next;
     }
 
     emit(name, data) {
@@ -370,8 +414,10 @@
       const R = 22;
       for (const s of this.surfaces.values()) {
         if (x < s.x - R || x > s.x + s.w + R) continue;
-        const top = s.y - s.heightAt(clamp(x, s.x, s.x + s.w - 1));
-        if (y < top - R || y > s.y + 10) continue; // only right at the ledge
+        const tip = s.edgeY(s.heightAt(clamp(x, s.x, s.x + s.w - 1)));
+        if (s.hang) {
+          if (y < s.y - 10 || y > tip + R) continue; // only right at the ledge
+        } else if (y < tip - R || y > s.y + 10) continue; // only right at the ledge
         let moved = 0;
         const c1 = Math.min(s.n, s.col(x + R) + 1);
         for (let c = Math.max(0, s.col(x - R)); c < c1; c++) {
@@ -423,6 +469,7 @@
       }
       let best = null;
       for (const s of this.surfaces.values()) {
+        if (s.hang) continue; // snowmen cannot stand on a top taskbar
         if (s.y < y - 4 || !s.visibleAt(x)) continue;
         if (!best || s.y < best.y) best = s;
       }
@@ -499,7 +546,7 @@
           s.h[c] = Math.max(0, s.h[c] - 7 * env * dt);
           if (budget > 0 && s.vis[c] && Math.random() < 0.08) {
             budget--;
-            this.addSpray(s.x + c * COL, s.y - s.h[c], this.wind * rand(0.6, 1.2), -rand(10, 70));
+            this.addSpray(s.x + c * COL, s.edgeY(s.h[c]), this.wind * rand(0.6, 1.2), -rand(10, 70));
           }
         }
         s.dirty = true;
@@ -533,6 +580,12 @@
       this.rebuild(false);
     }
 
+    setDesktop(desktop) {
+      if (desktop && Number.isFinite(desktop.width) && desktop.width > 0) {
+        this.desktop = desktop;
+      }
+    }
+
     /** Accepts any subset of DEFAULTS' keys; unknown keys are ignored. */
     setSettings(next) {
       const prev = this.settings;
@@ -545,10 +598,14 @@
         for (const s of [...this.surfaces.values()]) if (s.kind === 'window') this.removeSurface(s);
         this.dormant.clear();
       }
+      if (prev.collectOnDock && !merged.collectOnDock) {
+        for (const s of [...this.surfaces.values()]) if (s.kind === 'dock') this.removeSurface(s);
+      }
       if (merged.depth !== prev.depth) {
         for (const s of this.surfaces.values()) s.setMaxH(pileHeight(s.kind, merged.depth));
       }
       if (merged.weather !== prev.weather) this.spawnCarry = 0;
+      this.canvas.style.opacity = String(merged.opacity ?? 1);
       this.rebuild(false);
     }
 
@@ -597,8 +654,8 @@
 
       // Things that always sit in front of normal windows.
       const fixed = (report.menubars || []).map(local);
-      const dock = report.dock ? local(report.dock) : null;
-      if (dock) fixed.push(dock);
+      const docks = (Array.isArray(report.dock) ? report.dock : (report.dock ? [report.dock] : [])).map(local);
+      for (const d of docks) fixed.push(d);
 
       const wins = this.settings.collectOnWindows ? (report.windows || []).map(local) : [];
       const depth = this.settings.depth;
@@ -620,14 +677,29 @@
         this.computeVisibility(s, fixed, wins, i);
       }
 
-      if (this.settings.collectOnDock && dock && dock.y > 2 && dock.y < this.height) {
-        seen.add('dock');
-        const x = dock.x + 8;
-        const w = dock.w - 16;
-        let s = this.surfaces.get('dock');
-        if (s) this.moveSurface(s, x, dock.y, w, dt);
-        else this.surfaces.set('dock', (s = new Surface('dock', 'dock', x, dock.y, w, pileHeight('dock', depth))));
-        this.computeVisibility(s, [], [], 0);
+      if (this.settings.collectOnDock && docks.length) {
+        for (let di = 0; di < docks.length; di++) {
+          const d = docks[di];
+          // A taskbar along the top edge has its ledge at the bottom edge, and snow hangs below it.
+          const isTop = d.y <= 2 && d.y + d.h > 2;
+          const baseY = isTop ? d.y + d.h : d.y;
+          if (baseY > 2 && baseY < this.height && d.x < this.width && d.x + d.w > 0) {
+            const key = 'dock' + di;
+            seen.add(key);
+            const x = Math.max(0, d.x) + 8;
+            const w = Math.min(this.width, d.x + d.w) - x - 8;
+            if (w > 20) {
+              let s = this.surfaces.get(key);
+              if (s) {
+                s.hang = isTop;
+                this.moveSurface(s, x, baseY, w, dt);
+              } else {
+                this.surfaces.set(key, (s = new Surface(key, 'dock', x, baseY, w, pileHeight('dock', depth), isTop)));
+              }
+              this.computeVisibility(s, [], [], 0);
+            }
+          }
+        }
       }
 
       // Surfaces whose window went away. One or two windows closing or minimising drop
@@ -662,29 +734,38 @@
       const dw = w - s.w;
       if (dx === 0 && dy === 0 && dw === 0) return;
 
-      if (dy !== 0 || dw === 0) {
-        // Dragged (or resized from the top edge): everything on it loses its footing.
-        for (const m of [...this.snowmen]) if (m.surface === s) this.toppleSnowman(m, dx / dt);
-        this.shedColumns(s, 0, s.n, dx / dt, dy / dt);
-        s.place(x, y, w);
+      const oldX = s.x;
+      const oldH = s.h;
+      const oldN = s.n;
+      const hadSnow = s.snow;
+      const items = s.items;
+
+      if (dw === 0) {
+        // Window moved/dragged: the snow stays on top of the window!
+        s.x = x;
+        s.y = y;
+        s.dirty = true;
+        // Keep snowmen on the surface
+        for (const m of this.snowmen) {
+          if (m.surface === s) {
+            // offset remains relative to s.x
+          }
+        }
         return;
       }
 
-      // Resized from the left or right edge: keep what still has window under it.
-      const oldX = s.x;
-      const oldH = s.h;
-      const hadSnow = s.snow;
-      const keepFrom = clamp(Math.ceil((x - oldX) / COL), 0, s.n);
-      const keepTo = clamp(Math.floor((x + w - oldX) / COL), keepFrom, s.n);
-      this.shedColumns(s, 0, keepFrom, 0, 0);
-      this.shedColumns(s, keepTo, s.n, 0, 0);
-      const items = s.items;
+      // Resized from edge: keep snow columns that still fit under the new width
       s.place(x, y, w);
-      for (let c = keepFrom; c < keepTo; c++) {
-        const nc = Math.round((oldX + c * COL - x) / COL);
-        if (nc >= 0 && nc < s.n) s.h[nc] = oldH[c];
+      for (let c = 0; c < oldN; c++) {
+        const worldColX = oldX + c * COL;
+        const nc = Math.floor((worldColX - x) / COL);
+        if (nc >= 0 && nc < s.n) {
+          s.h[nc] = oldH[c];
+        }
       }
-      s.items = items.map((it) => ({ ...it, ox: it.ox + oldX - x }));
+      s.items = items
+        .map((it) => ({ ...it, ox: it.ox + oldX - x }))
+        .filter((it) => it.ox >= 0 && it.ox < w);
       for (const m of [...this.snowmen]) {
         if (m.surface !== s) continue;
         m.ox += oldX - x;
@@ -695,11 +776,14 @@
     }
 
     computeVisibility(s, fixed, wins, index) {
-      const onScreen = s.y > 2 && s.y < this.height - 1;
+      const onScreen = s.hang
+        ? s.y > 1 && s.y < this.height - 2
+        : s.y > 2 && s.y < this.height - 1;
       s.vis.fill(onScreen ? 1 : 0);
       if (!onScreen) return;
       this.hideRange(s, -Infinity, 0);
       this.hideRange(s, this.width, Infinity);
+      if (s.hang) return; // hanging piles only clip at the screen edges
       // Anything in front that overlaps the band where this pile would sit hides that part.
       const bandTop = s.y - s.maxH - 2;
       const cover = (o) => {
@@ -719,10 +803,18 @@
       const d = this.dormant.get(key);
       if (!d) return null;
       this.dormant.delete(key);
-      if (Math.abs(d.x - x) > 1 || Math.abs(d.y - y) > 1 || d.w !== w) return null;
       const s = new Surface(key, 'window', x, y, w, pileHeight('window', this.settings.depth));
-      s.h.set(d.h.subarray(0, s.n));
-      s.items = d.items;
+      // Keep columns aligned to the window even if it moved or resized while hidden.
+      const shift = Math.round((d.x - x) / COL);
+      for (let c = 0; c < d.h.length; c++) {
+        const nc = c + shift;
+        if (nc >= 0 && nc < s.n) s.h[nc] = d.h[c];
+      }
+      // Resting items are relative to the old left edge; drop any that no longer fit.
+      const dx = d.x - x;
+      s.items = (d.items || [])
+        .map((it) => ({ ...it, ox: it.ox + dx }))
+        .filter((it) => it.ox >= 0 && it.ox < w);
       s.snow = d.snow;
       s.dirty = true;
       return s;
@@ -774,6 +866,9 @@
       if (this.particles.length >= MAX_PARTICLES) return;
       // Many small, slow, faint flakes far away; fewer big, fast, bright ones up close.
       const depth = Math.pow(Math.random(), 1.6);
+      const ornamentRoll = this.settings.ornaments ? Math.random() : 1;
+      const ornament = ornamentRoll < 0.12 ? 'star' : ornamentRoll < 0.22 ? 'bauble' : null;
+      const ORNAMENT_COLORS = ['#ffd166', '#ef476f', '#06d6a0', '#4cc9f0', '#f78c6b'];
       this.particles.push({
         kind: FLAKE,
         x: Math.random() * this.width,
@@ -788,6 +883,9 @@
         phase: rand(0, TAU),
         swayF: rand(0.6, 1.6),
         swayA: rand(6, 18) * (0.4 + depth),
+        hue: Math.floor(Math.random() * 360),
+        ornament,
+        ornamentColor: ornament ? pick(ORNAMENT_COLORS) : null,
         skip: null,
       });
     }
@@ -904,7 +1002,59 @@
       this.melt(dt);
       for (const s of this.surfaces.values()) if (s.dirty) this.settle(s);
       this.stepLightning(dt);
+      this.stepSanta(dt);
+      this.stepClouds(dt);
       this.plow.step(dt);
+    }
+
+    stepClouds(dt) {
+      if (!this.settings.clouds) return;
+      if (!this.clouds.length && this.width > 0) {
+        const count = Math.max(4, Math.round(this.width / 320));
+        for (let i = 0; i < count; i++) {
+          const depth = Math.random(); // far clouds are small and slow, near clouds are large and fast
+          this.clouds.push({
+            x: rand(-120, this.width + 120),
+            y: rand(6, Math.min(130, this.height * 0.18)),
+            scale: 0.58 + depth * 0.72,
+            speed: (4 + depth * 18) * rand(0.9, 1.1),
+            alpha: 0.5 + depth * 0.38,
+            spriteIndex: i % 3,
+            flip: Math.random() < 0.5 ? -1 : 1,
+          });
+        }
+      }
+      for (const c of this.clouds) {
+        c.x += (c.speed + this.wind * 0.14) * dt;
+        const margin = 220 * c.scale;
+        if (c.x > this.width + margin) c.x = -margin;
+        else if (c.x < -margin) c.x = this.width + margin;
+      }
+    }
+
+    stepSanta(dt) {
+      if (!this.settings.santa) {
+        this.santa.active = false;
+        return;
+      }
+      const st = this.santa;
+      if (!st.active) {
+        st.cooldown -= dt;
+        if (st.cooldown <= 0) {
+          st.active = true;
+          st.dir = Math.random() < 0.7 ? 1 : -1;
+          st.x = st.dir === 1 ? -220 : this.width + 220;
+          st.y = rand(55, Math.min(180, this.height * 0.28));
+          st.baseY = st.y;
+        }
+        return;
+      }
+      st.x += st.dir * 135 * dt;
+      st.y = st.baseY + Math.sin(this.time * 1.8) * 14;
+      if ((st.dir === 1 && st.x > this.width + 260) || (st.dir === -1 && st.x < -260)) {
+        st.active = false;
+        st.cooldown = rand(18, 40);
+      }
     }
 
     stepParticles(dt) {
@@ -913,20 +1063,36 @@
       const H = this.height;
       const t = this.time;
       const wind = this.wind;
+      const speedMul = this.settings.speed || 1;
+      const useMouseWind = this.settings.mouseWind && this.pointer && (performance.now() - this.pointerVel.at < 150);
+      const px = this.pointer ? this.pointer.x : 0;
+      const py = this.pointer ? this.pointer.y : 0;
+      const pvx = this.pointerVel.vx;
+      const pvy = this.pointerVel.vy;
       for (let i = ps.length - 1; i >= 0; i--) {
         const p = ps[i];
         p.px = p.x;
         p.py = p.y;
+        if (useMouseWind && (p.kind === FLAKE || p.kind === LEAF)) {
+          const dx = p.x - px;
+          const dy = p.y - py;
+          const dist2 = dx * dx + dy * dy;
+          if (dist2 < 22500 && dist2 > 1) { // 150px radius
+            const falloff = 1 - Math.sqrt(dist2) / 150;
+            p.vx += pvx * falloff * dt * 2.2;
+            p.y += pvy * falloff * dt * 0.6;
+          }
+        }
         if (p.kind === FLAKE) {
           const target = wind * (0.35 + 0.65 * p.depth) + Math.sin(t * p.swayF + p.phase) * p.swayA;
           p.vx += (target - p.vx) * Math.min(1, dt * 1.5);
           p.x += p.vx * dt;
-          p.y += p.vy * dt;
+          p.y += p.vy * speedMul * dt;
         } else if (p.kind === DROP) {
           p.vx += (wind * 1.4 - p.vx) * Math.min(1, dt * 4);
           if (p.vy < p.term) p.vy = Math.min(p.term, p.vy + GRAVITY * dt);
           p.x += p.vx * dt;
-          p.y += p.vy * dt;
+          p.y += p.vy * speedMul * dt;
           if (p.y >= p.glassY) {
             p.glassY = Infinity;
             const glass = this.glassAt(p.x, p.y);
@@ -945,7 +1111,7 @@
           p.vy = p.fall * (1.15 - 0.5 * broad) + p.lift;
           p.angle += p.spin * dt * (0.4 + broad);
           p.x += p.vx * dt;
-          p.y += p.vy * dt;
+          p.y += p.vy * speedMul * dt;
         } else if (p.kind === BALL) {
           p.vy += GRAVITY * dt;
           if (!p.target) p.vx *= 1 - Math.min(1, dt * 0.5);
@@ -1033,7 +1199,7 @@
         if (p.x < s.x || p.skip === s) continue;
         const c = Math.floor((p.x - s.x) / COL);
         if (c >= s.n || !s.vis[c]) continue;
-        const top = s.y - s.h[c];
+        const top = s.edgeY(s.hang ? 0 : s.h[c]);
         if (p.py <= top && p.y >= top && top < bestTop) {
           best = s;
           bestTop = top;
@@ -1168,15 +1334,40 @@
       }
       s.spill[1] += carry;
 
-      for (let side = 0; side < 2; side++) {
-        const vol = s.spill[side] * COL;
-        if (vol < 6) continue;
-        s.spill[side] = 0;
-        if (s.kind === 'ground') continue;
-        const c = side === 0 ? 0 : n - 1;
-        if (!s.vis[c]) continue;
-        const x = side === 0 ? s.x - 4 : s.x + s.w + 4;
-        this.addChunk(x, s.y - h[c], (side === 0 ? -1 : 1) * rand(8, 30), 0, vol, s);
+      if (s.kind !== 'ground') {
+        const totalSpill = (s.spill[0] + s.spill[1]) * COL;
+        if (totalSpill >= 6) {
+          s.spill[0] = 0;
+          s.spill[1] = 0;
+
+          // Find outermost visible columns so edge-snapped windows still spill
+          let leftCol = 0;
+          while (leftCol < n && !s.vis[leftCol]) leftCol++;
+          let rightCol = n - 1;
+          while (rightCol >= 0 && !s.vis[rightCol]) rightCol--;
+
+          const canLeft = leftCol < n && s.vis[leftCol];
+          const canRight = rightCol >= 0 && s.vis[rightCol];
+
+          const ly = s.edgeY(h[leftCol]);
+          const ry = s.edgeY(h[rightCol]);
+          if (canLeft && canRight) {
+            const halfVol = totalSpill * 0.5;
+            const lx = s.x + leftCol * COL - 3;
+            const rx = s.x + (rightCol + 1) * COL + 3;
+            this.addChunk(lx, ly, -rand(12, 28), 0, halfVol, s);
+            this.addChunk(rx, ry, rand(12, 28), 0, halfVol, s);
+          } else if (canLeft) {
+            const lx = s.x + leftCol * COL - 3;
+            this.addChunk(lx, ly, -rand(12, 28), 0, totalSpill, s);
+          } else if (canRight) {
+            const rx = s.x + (rightCol + 1) * COL + 3;
+            this.addChunk(rx, ry, rand(12, 28), 0, totalSpill, s);
+          }
+        }
+      } else {
+        s.spill[0] = 0;
+        s.spill[1] = 0;
       }
 
       if (!moved) s.dirty = false;
@@ -1220,10 +1411,11 @@
         // Snow hidden behind another window can't be drawn falling in front of it.
         if (vol >= 2 && visible) {
           const x = s.x + ((c + end) / 2) * COL + rand(-1.5, 1.5);
-          const y = s.y - top * rand(0.15, 0.9);
+          const drop = top * rand(0.15, 0.9);
+          const y = s.edgeY(drop);
           this.addChunk(x, y, pvx + rand(-40, 40), pvy - rand(0, 90), vol, s);
           const puffs = Math.random() < 0.7 ? 1 + Math.floor(Math.random() * 2) : 0;
-          for (let i = 0; i < puffs; i++) this.addSpray(x, y - rand(0, top * 0.5), pvx + rand(-60, 60), -rand(20, 130));
+          for (let i = 0; i < puffs; i++) this.addSpray(x, s.edgeY(drop + rand(0, top * 0.5)), pvx + rand(-60, 60), -rand(20, 130));
         }
         c = end;
       }
@@ -1243,7 +1435,7 @@
     liftItem(s, it, vx, vy) {
       if (this.particles.length >= MAX_PARTICLES) return;
       const x = s.x + it.ox;
-      const y = s.y - s.heightAt(x) - it.size * 0.2;
+      const y = s.edgeY(s.heightAt(x) + it.size * 0.2);
       const leaf = this.makeLeaf(x, y, it.petal, { size: it.size, color: it.color, angle: Math.PI / 2 + it.tilt, lift: vy, skip: s });
       leaf.vx = vx;
       this.particles.push(leaf);
@@ -1380,9 +1572,12 @@
     melt(dt) {
       const weather = this.settings.weather;
       if (weather === 'snow') return;
-      const amount = (weather === 'rain' || weather === 'storm' ? 0.12 : 0.035) * dt;
+      const isWet = weather === 'rain' || weather === 'storm';
+      const baseRate = isWet ? 0.12 : 0.035;
+      const groundRate = this.settings.keepGroundSnow ? (isWet ? 0.03 : 0.004) : baseRate;
       for (const s of this.surfaces.values()) {
         if (!s.snow) continue;
+        const amount = (s.kind === 'ground' ? groundRate : baseRate) * dt;
         let any = false;
         for (let c = 0; c < s.n; c++) {
           if (s.h[c] > 0) {
@@ -1426,14 +1621,13 @@
       ctx.setTransform(d, 0, 0, d, 0, 0);
       ctx.clearRect(0, 0, this.width, this.height);
 
-      this.drawBeads();
-
       ctx.save();
       // A soft shadow gives white snow an edge against white windows.
       // (Canvas shadows are in device pixels and ignore the transform.)
       ctx.shadowColor = 'rgba(20, 32, 56, 0.32)';
       ctx.shadowBlur = 3 * d;
       ctx.shadowOffsetY = d;
+      if (this.settings.icicles) this.drawIcicles();
       for (const s of this.surfaces.values()) this.drawPile(s);
       this.drawChunks();
       this.drawBalls();
@@ -1447,7 +1641,55 @@
       this.drawDrops();
       this.drawLeaves();
       ctx.setTransform(d, 0, 0, d, 0, 0);
+      if (this.settings.sunMoon) this.drawSunMoon();
+      if (this.settings.clouds) this.drawClouds();
+      if (this.settings.santa && this.santa.active) this.drawSanta();
       this.drawFlakes();
+      if (this.settings.frost) this.drawFrost();
+
+      const maskWindows = this.settings.behindWindows && this.report && this.report.windows && this.report.windows.length;
+      const maskDock = this.settings.behindTaskbar && this.report && this.report.dock;
+      if (maskWindows || maskDock) {
+        ctx.save();
+        ctx.setTransform(d, 0, 0, d, 0, 0);
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.fillStyle = '#000000';
+        const ox = this.origin.x;
+        const oy = this.origin.y;
+        if (maskWindows) {
+          for (let i = 0; i < this.report.windows.length; i++) {
+            const w = this.report.windows[i];
+            const lx = w.x - ox;
+            const ly = w.y - oy;
+            if (lx + w.w > 0 && lx < this.width && ly + w.h > 0 && ly < this.height) {
+              if (typeof ctx.roundRect === 'function') {
+                ctx.beginPath();
+                ctx.roundRect(lx, ly, w.w, w.h, 8);
+                ctx.fill();
+              } else {
+                ctx.fillRect(lx, ly, w.w, w.h);
+              }
+            }
+          }
+        }
+        if (maskDock) {
+          const docks = Array.isArray(this.report.dock) ? this.report.dock : [this.report.dock];
+          for (let i = 0; i < docks.length; i++) {
+            const dk = docks[i];
+            if (!dk) continue;
+            const lx = dk.x - ox;
+            const ly = dk.y - oy;
+            if (lx + dk.w > 0 && lx < this.width && ly + dk.h > 0 && ly < this.height) {
+              ctx.fillRect(lx, ly, dk.w, dk.h);
+            }
+          }
+        }
+        ctx.restore();
+      }
+
+      // Raindrops on window glass belong on the glass. Draw them after the behind-windows
+      // mask so it does not erase them.
+      this.drawBeads();
 
       if (this.flash > 0.004) {
         ctx.fillStyle = `rgba(228, 235, 255, ${this.flash.toFixed(3)})`;
@@ -1458,6 +1700,14 @@
     drawPile(s) {
       const ctx = this.ctx;
       const { h, vis, tex, n } = s;
+      const flip = s.hang;
+      if (flip) {
+        // Draw hanging piles (top taskbar) below their ledge instead of above it.
+        ctx.save();
+        ctx.translate(0, s.y);
+        ctx.scale(1, -1);
+        ctx.translate(0, -s.y);
+      }
       const MIN = 0.4;
       const height = (k) => h[k] + tex[k] * Math.min(h[k], 8) * 0.16;
       const base = s.y + 0.5;
@@ -1495,13 +1745,17 @@
         ctx.closePath();
         c = e;
       }
-      if (!any) return;
+      if (!any) {
+        if (flip) ctx.restore();
+        return;
+      }
       const grad = ctx.createLinearGradient(0, s.y - 7, 0, base);
       grad.addColorStop(0, '#ffffff');
-      grad.addColorStop(0.5, '#f6f9fd');
-      grad.addColorStop(1, '#d3deeb');
+      grad.addColorStop(0.55, '#f3f8fd');
+      grad.addColorStop(1, '#c9d7e8');
       ctx.fillStyle = grad;
       ctx.fill();
+      if (flip) ctx.restore();
     }
 
     drawChunks() {
@@ -1531,7 +1785,7 @@
         const x = s.x + it.ox;
         if (!s.visibleAt(x)) continue;
         const alpha = s.kind === 'ground' && it.age > 140 ? Math.max(0, (150 - it.age) / 10) : 1;
-        const y = s.y - s.heightAt(x) - it.size * 0.18;
+        const y = s.edgeY(s.heightAt(x) + it.size * 0.18);
         this.drawLeafShape(x, y, it.size, Math.PI / 2 + it.tilt, it.squash, it.color, it.petal, alpha);
       }
     }
@@ -1783,13 +2037,407 @@
     drawFlakes() {
       const ctx = this.ctx;
       const sprite = this.flakeSprite;
+      const rainbow = this.settings.rainbow;
+      const ornaments = this.settings.ornaments;
       for (const p of this.particles) {
         if (p.kind !== FLAKE && p.kind !== SPRAY) continue;
-        const d = p.r * 3.2;
-        ctx.globalAlpha = p.kind === SPRAY ? Math.min(1, p.life * 2.5) * (p.water ? 0.7 : 0.9) : p.alpha;
-        ctx.drawImage(sprite, p.x - d / 2, p.y - d / 2, d, d);
+        const alpha = p.kind === SPRAY ? Math.min(1, p.life * 2.5) * (p.water ? 0.7 : 0.9) : p.alpha;
+        ctx.globalAlpha = alpha;
+        if (p.kind === FLAKE && ornaments && p.ornament === 'star') {
+          const r = p.r * 2.2;
+          const rot = this.time * 1.4 + p.phase;
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(rot);
+          ctx.fillStyle = rainbow ? `hsl(${p.hue}, 85%, 78%)` : (p.ornamentColor || '#ffd166');
+          ctx.beginPath();
+          for (let k = 0; k < 8; k++) {
+            const rad = k % 2 === 0 ? r : r * 0.42;
+            const a = (k * Math.PI) / 4;
+            if (k === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+            else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        } else if (p.kind === FLAKE && ornaments && p.ornament === 'bauble') {
+          const r = Math.max(2.5, p.r * 1.7);
+          ctx.fillStyle = rainbow ? `hsl(${p.hue}, 80%, 70%)` : (p.ornamentColor || '#ef476f');
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r, 0, TAU);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.65)';
+          ctx.beginPath();
+          ctx.arc(p.x - r * 0.3, p.y - r * 0.3, r * 0.28, 0, TAU);
+          ctx.fill();
+        } else if (p.kind === FLAKE && rainbow) {
+          ctx.fillStyle = `hsl(${p.hue}, 85%, 82%)`;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r * 1.05, 0, TAU);
+          ctx.fill();
+        } else {
+          const d = p.r * 3.2;
+          ctx.drawImage(sprite, p.x - d / 2, p.y - d / 2, d, d);
+        }
       }
       ctx.globalAlpha = 1;
+    }
+
+    drawIcicles() {
+      const ctx = this.ctx;
+      ctx.save();
+      for (const s of this.surfaces.values()) {
+        if (s.kind !== 'window' || !s.snow) continue;
+        for (let c = 1; c < s.n - 1; c += 3) {
+          if (!s.vis[c] || s.h[c] < 2.5) continue;
+          const len = clamp(s.h[c] * 1.9 + s.tex[c] * 7, 5, 22);
+          const x = s.x + c * COL;
+          const y = s.y;
+          const hw = 1.6 + (s.tex[c] > 0.5 ? 0.8 : 0);
+          const grad = ctx.createLinearGradient(x, y, x, y + len);
+          grad.addColorStop(0, 'rgba(225, 242, 255, 0.88)');
+          grad.addColorStop(1, 'rgba(180, 222, 255, 0.25)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.moveTo(x - hw, y);
+          ctx.lineTo(x + hw, y);
+          ctx.lineTo(x, y + len);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    drawFrost() {
+      const ctx = this.ctx;
+      const W = this.width;
+      const H = this.height;
+      const rOuter = Math.hypot(W, H) * 0.55;
+      const rInner = Math.min(W, H) * 0.32;
+      const grad = ctx.createRadialGradient(W * 0.5, H * 0.5, rInner, W * 0.5, H * 0.5, rOuter);
+      grad.addColorStop(0, 'rgba(215, 238, 255, 0)');
+      grad.addColorStop(0.62, 'rgba(205, 232, 255, 0.06)');
+      grad.addColorStop(0.86, 'rgba(215, 240, 255, 0.18)');
+      grad.addColorStop(1, 'rgba(232, 247, 255, 0.36)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    drawSanta() {
+      const ctx = this.ctx;
+      const st = this.santa;
+      ctx.save();
+      ctx.translate(st.x, st.y);
+      if (st.dir === -1) ctx.scale(-1, 1);
+
+      // Twinkling stardust trail behind sleigh
+      for (let i = 0; i < 10; i++) {
+        const tx = -28 - i * 11;
+        const ty = Math.sin(this.time * 6 + i) * 5 + 4;
+        ctx.fillStyle = `rgba(255, 224, 130, ${Math.max(0.1, 0.7 - i * 0.06)})`;
+        ctx.beginPath();
+        ctx.arc(tx, ty, 2.2 - i * 0.15, 0, TAU);
+        ctx.fill();
+      }
+
+      // Sleigh runners & body
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-24, 12);
+      ctx.lineTo(14, 12);
+      ctx.quadraticCurveTo(22, 12, 24, 5);
+      ctx.stroke();
+
+      ctx.fillStyle = '#c1121f';
+      ctx.beginPath();
+      ctx.moveTo(-20, 9);
+      ctx.lineTo(14, 9);
+      ctx.lineTo(18, -2);
+      ctx.lineTo(-10, -2);
+      ctx.lineTo(-18, -8);
+      ctx.lineTo(-22, -6);
+      ctx.closePath();
+      ctx.fill();
+
+      // Santa silhouette & hat
+      ctx.fillStyle = '#d90429';
+      ctx.beginPath();
+      ctx.arc(-4, -6, 6, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-3, -12, 3.8, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#d90429';
+      ctx.beginPath();
+      ctx.moveTo(-7, -13);
+      ctx.lineTo(-2, -21);
+      ctx.lineTo(1, -13);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-2, -21, 1.6, 0, TAU);
+      ctx.fill();
+
+      // Reins
+      ctx.strokeStyle = 'rgba(255, 215, 130, 0.65)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(14, -1);
+      ctx.lineTo(80, 0);
+      ctx.stroke();
+
+      // Two reindeer
+      for (let r = 0; r < 2; r++) {
+        const rx = 44 + r * 34;
+        const ry = Math.sin(this.time * 8 + r * 1.5) * 2.5;
+        ctx.fillStyle = '#6f4e37';
+        ctx.beginPath();
+        ctx.ellipse(rx, ry + 2, 9, 4.5, 0, 0, TAU);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(rx + 8, ry - 4, 3.5, 0, TAU);
+        ctx.fill();
+        // Antlers
+        ctx.strokeStyle = '#a47148';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(rx + 7, ry - 7);
+        ctx.lineTo(rx + 5, ry - 13);
+        ctx.moveTo(rx + 7, ry - 7);
+        ctx.lineTo(rx + 10, ry - 12);
+        ctx.stroke();
+        // Rudolph glowing red nose on the lead reindeer
+        if (r === 1) {
+          ctx.fillStyle = '#ff2a2a';
+          ctx.beginPath();
+          ctx.arc(rx + 12, ry - 4, 2.1, 0, TAU);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    drawClouds() {
+      const ctx = this.ctx;
+      const w = this.settings.weather;
+      const filter = w === 'storm' ? 'brightness(0.52) contrast(1.15)' : w === 'rain' ? 'brightness(0.72) contrast(1.08)' : 'none';
+      const cel = this.settings.sunMoon ? this.celestial : null;
+      ctx.save();
+      for (const c of this.clouds) {
+        const img = this.cloudSprites[c.spriteIndex % this.cloudSprites.length];
+        if (!img || !img.complete || !img.naturalWidth) continue;
+        const cw = img.naturalWidth * c.scale;
+        const ch = img.naturalHeight * c.scale;
+        const cy = c.y + 40;
+        ctx.save();
+        if (filter !== 'none') ctx.filter = filter;
+        ctx.globalAlpha = c.alpha;
+        ctx.translate(c.x, c.y);
+        if (c.flip === -1) ctx.scale(-1, 1);
+        ctx.drawImage(img, -cw / 2, -ch / 2 + 40, cw, ch);
+        ctx.restore();
+
+        // Sunlit / moonlit rim glow on the side of the cloud facing the real sun/moon
+        if (cel) {
+          const dx = cel.ox - c.x;
+          const dy = cel.oy - cy;
+          const dist = Math.hypot(dx, dy) || 1;
+          const prox = clamp(1 - dist / (this.width * 0.9), 0.12, 1);
+          const gx = (dx / dist) * (cw * 0.24);
+          const gy = (dy / dist) * (ch * 0.22);
+          const rimR = cw * 0.45;
+          const rimColor = cel.isDay ? '255, 236, 175' : '195, 222, 255';
+          const rimAlpha = (cel.isDay ? 0.28 : 0.18) * prox * cel.weatherDim * c.alpha;
+
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          const grad = ctx.createRadialGradient(c.x + gx, cy + gy, rimR * 0.08, c.x + gx, cy + gy, rimR);
+          grad.addColorStop(0, `rgba(${rimColor}, ${rimAlpha.toFixed(3)})`);
+          grad.addColorStop(0.6, `rgba(${rimColor}, ${(rimAlpha * 0.35).toFixed(3)})`);
+          grad.addColorStop(1, `rgba(${rimColor}, 0)`);
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.ellipse(c.x + gx * 0.6, cy + gy * 0.6, cw * 0.44, ch * 0.36, 0, 0, TAU);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+    }
+
+    celestialCoords(date) {
+      const RAD = Math.PI / 180;
+      const loc = this.settings.location;
+      const lat = loc && Number.isFinite(loc.latitude) ? loc.latitude : 40.0;
+      const lon = loc && Number.isFinite(loc.longitude) ? loc.longitude : -79.6;
+      // Days since J2000.0
+      const d = (date.getTime() - Date.UTC(2000, 0, 1, 12, 0, 0)) / 86400000;
+
+      // Solar position (NOAA / Meeus low-precision)
+      const g = (357.529 + 0.98560028 * d) * RAD;
+      const q = 280.459 + 0.98564736 * d;
+      const L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * RAD;
+      const e = 23.439 * RAD;
+      const sunRa = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L));
+      const sunDec = Math.asin(Math.sin(e) * Math.sin(L));
+
+      const gmst = ((280.46061837 + 360.98564736629 * d) % 360) * RAD;
+      const lst = gmst + lon * RAD;
+      const latR = lat * RAD;
+
+      const toAltAz = (ra, dec) => {
+        const ha = lst - ra;
+        const sinAlt = Math.sin(latR) * Math.sin(dec) + Math.cos(latR) * Math.cos(dec) * Math.cos(ha);
+        const alt = Math.asin(clamp(sinAlt, -1, 1));
+        const y = -Math.sin(ha);
+        const x = Math.tan(dec) * Math.cos(latR) - Math.sin(latR) * Math.cos(ha);
+        let az = Math.atan2(y, x) / RAD;
+        if (az < 0) az += 360;
+        return { alt: alt / RAD, az };
+      };
+
+      const sun = toAltAz(sunRa, sunDec);
+      if (sun.alt > -4) {
+        return { isDay: true, alt: sun.alt, az: sun.az };
+      }
+
+      // Lunar position (low-precision ecliptic)
+      const Lm = (218.316 + 13.176396 * d) * RAD;
+      const Mm = (134.963 + 13.064993 * d) * RAD;
+      const Fm = (93.272 + 13.229350 * d) * RAD;
+      const moonLon = Lm + 6.289 * RAD * Math.sin(Mm);
+      const moonLat = 5.128 * RAD * Math.sin(Fm);
+      const moonRa = Math.atan2(
+        Math.sin(moonLon) * Math.cos(e) - Math.tan(moonLat) * Math.sin(e),
+        Math.cos(moonLon)
+      );
+      const moonDec = Math.asin(
+        Math.sin(moonLat) * Math.cos(e) + Math.cos(moonLat) * Math.sin(e) * Math.sin(moonLon)
+      );
+      const moon = toAltAz(moonRa, moonDec);
+      return { isDay: false, alt: moon.alt, az: moon.az };
+    }
+
+    drawSunMoon() {
+      const ctx = this.ctx;
+      const now = new Date();
+      const cel = this.celestialCoords(now);
+      const isDay = cel.isDay;
+      const w = this.settings.weather;
+      const weatherDim = w === 'storm' ? 0.25 : w === 'rain' ? 0.45 : 1.0;
+
+      // Map real azimuth (East ~90 -> South ~180 -> West ~270) across the combined desktop width
+      const desk = this.desktop || { x: this.origin.x, y: this.origin.y, width: this.width, height: this.height };
+      const azNorm = clamp((cel.az - 75) / 210, 0.05, 0.95);
+      const gx = desk.x + desk.width * azNorm;
+      const ox = gx - this.origin.x;
+      const oy = -80 - clamp(cel.alt, 0, 70) * 0.6;
+      const rayLen = Math.hypot(this.width, this.height) * 0.82;
+      const baseAngle = Math.PI * 0.5 + (0.5 - azNorm) * 0.55;
+
+      this.celestial = { ox, oy, isDay, weatherDim, baseAngle };
+
+      ctx.save();
+      if (!isDay) {
+        if (!this.stars.length && this.width > 0) {
+          for (let i = 0; i < 32; i++) {
+            this.stars.push({
+              x: rand(20, this.width - 20),
+              y: rand(14, Math.min(260, this.height * 0.35)),
+              r: rand(0.8, 1.9),
+              phase: rand(0, TAU),
+              speed: rand(1.2, 3.2),
+            });
+          }
+        }
+        for (const st of this.stars) {
+          const tw = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(this.time * st.speed + st.phase));
+          ctx.globalAlpha = tw * 0.75 * weatherDim;
+          ctx.fillStyle = '#eef5ff';
+          ctx.beginPath();
+          ctx.arc(st.x, st.y, st.r, 0, TAU);
+          ctx.fill();
+        }
+      }
+
+      // If light source is far off this monitor, skip drawing duplicate glow/rays
+      if (ox < -this.width * 0.55 || ox > this.width * 1.55) {
+        ctx.restore();
+        return;
+      }
+
+      // Soft upper-sky atmospheric glow
+      ctx.globalCompositeOperation = 'screen';
+      const glowR = Math.min(this.width, this.height) * 0.65;
+      const skyGlow = ctx.createRadialGradient(ox, 0, 10, ox, 0, glowR);
+      if (isDay) {
+        skyGlow.addColorStop(0, `rgba(255, 240, 195, ${(0.22 * weatherDim).toFixed(3)})`);
+        skyGlow.addColorStop(0.45, `rgba(255, 224, 155, ${(0.08 * weatherDim).toFixed(3)})`);
+        skyGlow.addColorStop(1, 'rgba(255, 215, 135, 0)');
+      } else {
+        skyGlow.addColorStop(0, `rgba(195, 220, 255, ${(0.16 * weatherDim).toFixed(3)})`);
+        skyGlow.addColorStop(0.45, `rgba(165, 200, 250, ${(0.06 * weatherDim).toFixed(3)})`);
+        skyGlow.addColorStop(1, 'rgba(150, 190, 245, 0)');
+      }
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = skyGlow;
+      ctx.fillRect(0, 0, this.width, glowR);
+
+      // Soft shimmering diagonal rays that break/dim when passing behind clouds
+      const rays = [
+        { offset: -0.34, spread: 0.085, phase: 0.0, strength: 0.75 },
+        { offset: -0.20, spread: 0.11, phase: 1.4, strength: 1.0 },
+        { offset: -0.07, spread: 0.075, phase: 2.7, strength: 0.65 },
+        { offset: 0.05, spread: 0.125, phase: 0.8, strength: 0.95 },
+        { offset: 0.19, spread: 0.09, phase: 3.9, strength: 0.8 },
+        { offset: 0.33, spread: 0.10, phase: 5.1, strength: 0.65 },
+      ];
+      const rgb = isDay ? '255, 238, 185' : '195, 222, 255';
+      const hasClouds = this.settings.clouds && this.clouds.length > 0;
+
+      for (const ray of rays) {
+        const shimmer = 0.65 + 0.35 * Math.sin(this.time * 0.45 + ray.phase);
+        const a1 = baseAngle + ray.offset - ray.spread * 0.5;
+        const a2 = baseAngle + ray.offset + ray.spread * 0.5;
+        const mid = (a1 + a2) * 0.5;
+
+        let cloudOcclusion = 1.0;
+        if (hasClouds) {
+          const rdx = Math.cos(mid);
+          const rdy = Math.sin(mid);
+          for (const c of this.clouds) {
+            const cy = c.y + 40;
+            const proj = (c.x - ox) * rdx + (cy - oy) * rdy;
+            if (proj > 0) {
+              const perp = Math.abs((c.x - ox) * -rdy + (cy - oy) * rdx);
+              const hitR = 140 * c.scale;
+              if (perp < hitR) {
+                const factor = (1 - perp / hitR) * 0.72 * c.alpha;
+                cloudOcclusion = Math.min(cloudOcclusion, 1 - factor);
+              }
+            }
+          }
+        }
+
+        const alpha = (isDay ? 0.13 : 0.09) * ray.strength * shimmer * weatherDim * cloudOcclusion;
+        const grad = ctx.createLinearGradient(ox, oy, ox + Math.cos(mid) * rayLen, oy + Math.sin(mid) * rayLen);
+        grad.addColorStop(0, `rgba(${rgb}, ${alpha.toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(${rgb}, ${(alpha * 0.35).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${rgb}, 0)`);
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(ox, oy);
+        ctx.lineTo(ox + Math.cos(a1) * rayLen, oy + Math.sin(a1) * rayLen);
+        ctx.lineTo(ox + Math.cos(a2) * rayLen, oy + Math.sin(a2) * rayLen);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
     }
   }
 
