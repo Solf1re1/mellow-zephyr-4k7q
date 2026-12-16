@@ -1,0 +1,98 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+function loadEngine() {
+  const ctx = new Proxy(
+    {},
+    {
+      get(_target, prop) {
+        if (prop === 'createRadialGradient' || prop === 'createLinearGradient') {
+          return () => ({ addColorStop() {} });
+        }
+        return () => {};
+      },
+      set() {
+        return true;
+      },
+    },
+  );
+  const makeCanvas = () => ({ width: 0, height: 0, style: {}, getContext: () => ctx });
+  const canvas = makeCanvas();
+  const sandbox = {
+    window: {},
+    document: { createElement: () => makeCanvas() },
+    performance,
+    console,
+    Image: class {
+      set src(value) {
+        this._src = value;
+      }
+    },
+  };
+  sandbox.window.PanefallPlow = class {
+    step() {}
+    reset() {}
+    trigger() {}
+  };
+  vm.createContext(sandbox);
+  const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'sim.js'), 'utf8');
+  vm.runInContext(code, sandbox);
+  const { Engine } = sandbox.window.Panefall;
+  const engine = new Engine(canvas);
+  engine.resize(1280, 720, 1);
+  return engine;
+}
+
+test('cloud amount changes the number of clouds', () => {
+  const engine = loadEngine();
+  engine.setSettings({ clouds: true, cloudAmount: 0.5, cloudSpeed: 1, wind: 0 });
+  engine.stepClouds(0.016);
+  assert.equal(engine.clouds.length, 2);
+  engine.setSettings({ cloudAmount: 2 });
+  engine.stepClouds(0.016);
+  assert.equal(engine.clouds.length, 8);
+  engine.setSettings({ cloudAmount: 0.25 });
+  engine.stepClouds(0.016);
+  assert.equal(engine.clouds.length, 2);
+});
+
+test('cloud speed scales drift and wind pushes clouds', () => {
+  const engine = loadEngine();
+  engine.setSettings({ clouds: true, cloudAmount: 1, cloudSpeed: 1, wind: 0 });
+  engine.stepClouds(0.016);
+  const c = engine.clouds[0];
+  c.x = 500;
+  c.y = 50;
+
+  engine.wind = 0;
+  engine.stepClouds(1);
+  const slow = c.x - 500;
+  assert.ok(slow > 0);
+
+  c.x = 500;
+  engine.setSettings({ cloudSpeed: 2 });
+  engine.wind = 0;
+  engine.stepClouds(1);
+  const fast = c.x - 500;
+  assert.ok(Math.abs(fast - slow * 2) < 0.001);
+
+  c.x = 500;
+  engine.wind = 70;
+  engine.stepClouds(1);
+  const windy = c.x - 500;
+  assert.ok(Math.abs(windy - (fast + 70 * 0.35)) < 0.001);
+});
+
+test('cloud depth gives different sizes and speeds', () => {
+  const engine = loadEngine();
+  engine.setSettings({ clouds: true, cloudAmount: 2, cloudSpeed: 1, wind: 0 });
+  engine.stepClouds(0.016);
+  const scales = engine.clouds.map((c) => c.scale);
+  const speeds = engine.clouds.map((c) => c.speed);
+  assert.ok(Math.min(...scales) >= 0.58 && Math.max(...scales) <= 1.3);
+  assert.ok(Math.min(...speeds) >= 3.6 && Math.max(...speeds) <= 24.2);
+  assert.ok(Math.max(...speeds) > Math.min(...speeds));
+});

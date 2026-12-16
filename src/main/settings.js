@@ -14,14 +14,31 @@ const DEFAULTS = Object.freeze({
   wind: 0.15, // -1 (blowing left) .. 1 (blowing right)
   size: 1, // 0.5..1.8
   depth: 0.5, // 0..1, how much collects on windows
+  speed: 1, // 0.3..2.5, fall speed multiplier
+  opacity: 1, // 0.15..1, overall transparency
   collectOnWindows: true,
   collectOnDock: true, // needs the Accessibility permission on macOS
+  behindWindows: false,
+  behindTaskbar: true,
+  clouds: false, // soft drifting clouds across the top of the screen
+  cloudAmount: 1, // 0.25..2, how many clouds drift across the sky
+  cloudSpeed: 1, // 0.25..2.5, how fast the clouds drift
+  sunMoon: true, // glowing sun by day and crescent/full moon + stars by night
   plow: true,
   lightning: true,
   umbrella: true, // weather parts around the mouse pointer
+  mouseWind: false, // moving the mouse swirls nearby weather
+  santa: false, // classic Santa sleigh & reindeer flying across the sky
+  icicles: false, // translucent icicles under snow-covered window ledges
+  ornaments: false, // mix twinkling stars and festive ornaments into snow
+  frost: false, // soft icy frost vignette around screen edges
+  rainbow: false, // iridescent pastel colors on snowflakes
+  keepGroundSnow: true, // ground snow lingers much longer after snow stops
   overFullscreen: false,
   fps: 60, // 30 or 60
   pauseOnBattery: false,
+  pauseOnMouse: false, // pause while moving the mouse
+  pauseOnKey: false, // pause while typing on the keyboard
   dryWeather: 'seasonal', // live mode when it is dry outside: 'seasonal' (leaves, blossoms) or 'clear'
   location: null, // { name, region, country, latitude, longitude }
   units: 'celsius', // or 'fahrenheit'
@@ -66,14 +83,31 @@ const SCHEMA = {
   wind: range(-1, 1),
   size: range(0.5, 1.8),
   depth: range(0, 1),
+  speed: range(0.3, 2.5),
+  opacity: range(0.15, 1),
   collectOnWindows: bool,
   collectOnDock: bool,
+  behindWindows: bool,
+  behindTaskbar: bool,
+  clouds: bool,
+  cloudAmount: range(0.25, 2),
+  cloudSpeed: range(0.25, 2.5),
+  sunMoon: bool,
   plow: bool,
   lightning: bool,
   umbrella: bool,
+  mouseWind: bool,
+  santa: bool,
+  icicles: bool,
+  ornaments: bool,
+  frost: bool,
+  rainbow: bool,
+  keepGroundSnow: bool,
   overFullscreen: bool,
   fps: oneOf(30, 60),
   pauseOnBattery: bool,
+  pauseOnMouse: bool,
+  pauseOnKey: bool,
   dryWeather: oneOf('seasonal', 'clear'),
   location,
   units: oneOf('celsius', 'fahrenheit'),

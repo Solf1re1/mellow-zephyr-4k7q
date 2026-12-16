@@ -62,6 +62,10 @@
     if (key === 'intensity') return v < 0.2 ? 'Gentle' : v < 0.45 ? 'Steady' : v < 0.75 ? 'Heavy' : 'Wild';
     if (key === 'wind') return Math.abs(v) < 0.08 ? 'Still' : `${v < 0 ? '←' : '→'} ${Math.round(Math.abs(v) * 100)}%`;
     if (key === 'size') return `×${v.toFixed(1)}`;
+    if (key === 'speed') return `×${v.toFixed(1)}`;
+    if (key === 'opacity') return `${Math.round(v * 100)}%`;
+    if (key === 'cloudAmount') return `${Math.round(v * 100)}%`;
+    if (key === 'cloudSpeed') return `×${v.toFixed(1)}`;
     if (key === 'depth') return v < 0.25 ? 'A dusting' : v < 0.6 ? 'Cozy' : v < 0.85 ? 'Deep' : 'Snowed in';
     if (key.startsWith('sound')) return v < 0.02 ? 'Off' : `${Math.round(v * 100)}%`;
     return '';
@@ -99,17 +103,31 @@
     $('[data-setting="intensity"]').disabled = followingLive;
     $('[data-setting="wind"]').disabled = followingLive;
     $('#live-note').hidden = !followingLive;
+    const cloudOn = Boolean(s.clouds);
+    for (const input of $$('[data-setting="cloudAmount"], [data-setting="cloudSpeed"]')) input.disabled = !cloudOn;
     paintSliders();
 
     const mac = state.platform === 'darwin';
     const needsPermission = mac && !state.accessibility;
-    $('#dock-row').hidden = !mac;
+    $('#dock-row').hidden = false;
     $('#dock-icon-row').hidden = !mac;
     $('#dock-allow').hidden = !needsPermission;
     $('[data-setting="collectOnDock"]').disabled = needsPermission;
-    $('#dock-note').textContent = needsPermission
-      ? 'Needs the Accessibility permission to see the Dock'
-      : 'Snow and leaves settle on top of the Dock';
+    if (mac) {
+      $('#dock-title').textContent = 'Collect on the Dock';
+      $('#dock-note').textContent = needsPermission
+        ? 'Needs the Accessibility permission to see the Dock'
+        : 'Snow and leaves settle on top of the Dock';
+    } else {
+      $('#dock-title').textContent = 'Stack on taskbar';
+      $('#dock-note').textContent = 'Snow piles up and leaves settle on top of the taskbar';
+    }
+
+    $('#menu-bar-temp-row').hidden = !mac;
+    $('#now-playing-row').hidden = !mac;
+    $('#quick-panel-note').textContent = mac
+      ? 'Clicking the menu-bar icon opens the side panel (off: it shows the menu)'
+      : 'Open the side panel from the tray menu or with Ctrl+Alt+S (off: the shortcut opens the Control Center)';
 
     // Browser music control presses the media keys, which needs Accessibility.
     const keysNeedPermission = mac && s.mediaKeys && !state.accessibility;
@@ -365,6 +383,9 @@
       wind: 0.15,
       size: 1,
       depth: 0.5,
+      clouds: true,
+      cloudAmount: 1,
+      cloudSpeed: 1,
       collectOnWindows: true,
       collectOnDock: true,
       plow: true,

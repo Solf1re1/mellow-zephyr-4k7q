@@ -82,6 +82,14 @@
               <span class="label">Opacity</span><output data-for="opacity"></output>
               <input type="range" data-setting="opacity" min="0.15" max="1" step="0.01" />
             </label>
+            <label class="slider">
+              <span class="label">Cloud amount</span><output data-for="cloudAmount"></output>
+              <input type="range" data-setting="cloudAmount" min="0.25" max="2" step="0.05" />
+            </label>
+            <label class="slider">
+              <span class="label">Cloud speed</span><output data-for="cloudSpeed"></output>
+              <input type="range" data-setting="cloudSpeed" min="0.25" max="2.5" step="0.05" />
+            </label>
           </div>
           <p id="live-note" class="note" hidden>Intensity and wind are coming from the live weather.</p>
         </section>
@@ -162,7 +170,7 @@
 
           <section class="card">
             <h2>Utilities</h2>
-            <label class="toggle">
+            <label class="toggle" id="menu-bar-temp-row">
               <span><b>Temperature in the menu bar</b><small>For the place you follow</small></span>
               <input type="checkbox" data-setting="menuBarTemperature" />
             </label>
@@ -191,7 +199,7 @@
               <input type="checkbox" data-setting="shortcuts" />
             </label>
             <label class="toggle">
-              <span><b>Quick Panel</b><small>Clicking the menu-bar icon opens the side panel (off: it shows the menu)</small></span>
+              <span><b>Quick Panel</b><small id="quick-panel-note">Clicking the menu-bar icon opens the side panel (off: it shows the menu)</small></span>
               <input type="checkbox" data-setting="quickPanel" />
             </label>
             <label class="toggle" id="dock-icon-row">
@@ -239,7 +247,7 @@
             <span><b>Follow the weather</b><small>Rain sounds only while it rains, and the wind follows the gusts on screen</small></span>
             <input type="checkbox" data-setting="soundMatch" />
           </label>
-          <label class="toggle">
+          <label class="toggle" id="now-playing-row">
             <span><b>Now playing in the Quick Panel</b><small>The song from Music, Spotify or a browser tab (YouTube, Spotify, SoundCloud…)</small></span>
             <input type="checkbox" data-setting="nowPlaying" />
           </label>

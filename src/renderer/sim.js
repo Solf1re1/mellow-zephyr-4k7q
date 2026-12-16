@@ -35,9 +35,9 @@
   // Per weather: particles per second for every 1000 px of width at an intensity of 0..1,
   // how strong the gusts get (px/s), and roughly how fast it falls (to pre-fill the sky).
   const WEATHERS = {
-    snow: { rate: (i) => 4 + 76 * Math.pow(i, 1.5), gust: 16, speed: 45 },
-    rain: { rate: (i) => 40 + 420 * Math.pow(i, 1.4), gust: 26, speed: 780 },
-    storm: { rate: (i) => 260 + 420 * i, gust: 85, speed: 820 },
+    snow: { rate: (i) => 1 + 18 * Math.pow(i, 1.5), gust: 16, speed: 45 },
+    rain: { rate: (i) => 12 + 180 * Math.pow(i, 1.4), gust: 26, speed: 780 },
+    storm: { rate: (i) => 60 + 180 * i, gust: 85, speed: 820 },
     leaves: { rate: (i) => 0.6 + 6 * i, gust: 45, speed: 55 },
     blossoms: { rate: (i) => 2 + 16 * i, gust: 28, speed: 40 },
     clear: { rate: () => 0, gust: 8, speed: 1 },
@@ -66,6 +66,8 @@
     behindWindows: false,
     behindTaskbar: true,
     clouds: false,
+    cloudAmount: 1,
+    cloudSpeed: 1,
     sunMoon: true,
     plow: true,
     lightning: true,
@@ -138,6 +140,46 @@
     // A faint cool rim keeps flakes visible over white windows.
     grad.addColorStop(0.75, 'rgba(150,170,205,0.12)');
     grad.addColorStop(1, 'rgba(150,170,205,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+    return canvas;
+  }
+
+  function makeIcicleSprite() {
+    const w = 16;
+    const h = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const g = canvas.getContext('2d');
+    const grad = g.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, 'rgba(225, 242, 255, 0.9)');
+    grad.addColorStop(1, 'rgba(180, 222, 255, 0.25)');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.lineTo(w, 0);
+    g.lineTo(w / 2, h);
+    g.closePath();
+    g.fill();
+    g.fillStyle = 'rgba(255, 255, 255, 0.45)';
+    g.beginPath();
+    g.moveTo(w * 0.28, 0);
+    g.lineTo(w * 0.42, 0);
+    g.lineTo(w * 0.5, h * 0.7);
+    g.closePath();
+    g.fill();
+    return canvas;
+  }
+
+  function makeGlowSprite(rgb) {
+    const size = 128;
+    const canvas = makeCanvas(size);
+    const g = canvas.getContext('2d');
+    const grad = g.createRadialGradient(size / 2, size / 2, size * 0.04, size / 2, size / 2, size / 2);
+    grad.addColorStop(0, `rgba(${rgb}, 1)`);
+    grad.addColorStop(0.6, `rgba(${rgb}, 0.35)`);
+    grad.addColorStop(1, `rgba(${rgb}, 0)`);
     g.fillStyle = grad;
     g.fillRect(0, 0, size, size);
     return canvas;
@@ -287,6 +329,10 @@
       this.gustDir = 1;
       this.onEvent = null; // (name, data) => void: 'thunder', 'splat', 'snowman', 'topple', 'gust'
       this.flakeSprite = makeFlakeSprite();
+      this.icicleSprite = makeIcicleSprite();
+      this.cloudGlowDay = makeGlowSprite('255, 236, 175');
+      this.cloudGlowNight = makeGlowSprite('195, 222, 255');
+      this.sunMoonCache = null;
       this.beadSprite = makeBeadSprite();
       this.plow = new global.PanefallPlow(this);
       this.pointerVel = { vx: 0, vy: 0, at: 0 };
@@ -1009,27 +1055,32 @@
 
     stepClouds(dt) {
       if (!this.settings.clouds) return;
-      if (!this.clouds.length && this.width > 0) {
-        const count = Math.max(4, Math.round(this.width / 320));
-        for (let i = 0; i < count; i++) {
-          const depth = Math.random(); // far clouds are small and slow, near clouds are large and fast
-          this.clouds.push({
-            x: rand(-120, this.width + 120),
-            y: rand(6, Math.min(130, this.height * 0.18)),
-            scale: 0.58 + depth * 0.72,
-            speed: (4 + depth * 18) * rand(0.9, 1.1),
-            alpha: 0.5 + depth * 0.38,
-            spriteIndex: i % 3,
-            flip: Math.random() < 0.5 ? -1 : 1,
-          });
-        }
+      if (this.width > 0) {
+        const amount = this.settings.cloudAmount ?? 1;
+        const count = Math.max(2, Math.round((this.width / 320) * amount));
+        while (this.clouds.length < count) this.clouds.push(this.makeCloud(this.clouds.length));
+        if (this.clouds.length > count) this.clouds.length = count;
       }
+      const speedMul = this.settings.cloudSpeed ?? 1;
       for (const c of this.clouds) {
-        c.x += (c.speed + this.wind * 0.14) * dt;
+        c.x += (c.speed * speedMul + this.wind * 0.35) * dt;
         const margin = 220 * c.scale;
         if (c.x > this.width + margin) c.x = -margin;
         else if (c.x < -margin) c.x = this.width + margin;
       }
+    }
+
+    makeCloud(index) {
+      const depth = Math.random(); // far clouds are small and slow, near clouds are large and fast
+      return {
+        x: rand(-120, this.width + 120),
+        y: rand(6, Math.min(130, this.height * 0.18)),
+        scale: 0.58 + depth * 0.72,
+        speed: (4 + depth * 18) * rand(0.9, 1.1),
+        alpha: 0.5 + depth * 0.38,
+        spriteIndex: index % 3,
+        flip: Math.random() < 0.5 ? -1 : 1,
+      };
     }
 
     stepSanta(dt) {
@@ -1621,13 +1672,13 @@
       ctx.setTransform(d, 0, 0, d, 0, 0);
       ctx.clearRect(0, 0, this.width, this.height);
 
+      if (this.settings.icicles) this.drawIcicles();
       ctx.save();
       // A soft shadow gives white snow an edge against white windows.
       // (Canvas shadows are in device pixels and ignore the transform.)
       ctx.shadowColor = 'rgba(20, 32, 56, 0.32)';
       ctx.shadowBlur = 3 * d;
       ctx.shadowOffsetY = d;
-      if (this.settings.icicles) this.drawIcicles();
       for (const s of this.surfaces.values()) this.drawPile(s);
       this.drawChunks();
       this.drawBalls();
@@ -2085,7 +2136,7 @@
 
     drawIcicles() {
       const ctx = this.ctx;
-      ctx.save();
+      const sprite = this.icicleSprite;
       for (const s of this.surfaces.values()) {
         if (s.kind !== 'window' || !s.snow) continue;
         for (let c = 1; c < s.n - 1; c += 3) {
@@ -2094,19 +2145,9 @@
           const x = s.x + c * COL;
           const y = s.y;
           const hw = 1.6 + (s.tex[c] > 0.5 ? 0.8 : 0);
-          const grad = ctx.createLinearGradient(x, y, x, y + len);
-          grad.addColorStop(0, 'rgba(225, 242, 255, 0.88)');
-          grad.addColorStop(1, 'rgba(180, 222, 255, 0.25)');
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.moveTo(x - hw, y);
-          ctx.lineTo(x + hw, y);
-          ctx.lineTo(x, y + len);
-          ctx.closePath();
-          ctx.fill();
+          ctx.drawImage(sprite, x - hw, y, hw * 2, len);
         }
       }
-      ctx.restore();
     }
 
     drawFrost() {
@@ -2249,20 +2290,13 @@
           const prox = clamp(1 - dist / (this.width * 0.9), 0.12, 1);
           const gx = (dx / dist) * (cw * 0.24);
           const gy = (dy / dist) * (ch * 0.22);
-          const rimR = cw * 0.45;
-          const rimColor = cel.isDay ? '255, 236, 175' : '195, 222, 255';
           const rimAlpha = (cel.isDay ? 0.28 : 0.18) * prox * cel.weatherDim * c.alpha;
+          const glow = cel.isDay ? this.cloudGlowDay : this.cloudGlowNight;
 
           ctx.save();
           ctx.globalCompositeOperation = 'screen';
-          const grad = ctx.createRadialGradient(c.x + gx, cy + gy, rimR * 0.08, c.x + gx, cy + gy, rimR);
-          grad.addColorStop(0, `rgba(${rimColor}, ${rimAlpha.toFixed(3)})`);
-          grad.addColorStop(0.6, `rgba(${rimColor}, ${(rimAlpha * 0.35).toFixed(3)})`);
-          grad.addColorStop(1, `rgba(${rimColor}, 0)`);
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.ellipse(c.x + gx * 0.6, cy + gy * 0.6, cw * 0.44, ch * 0.36, 0, 0, TAU);
-          ctx.fill();
+          ctx.globalAlpha = rimAlpha;
+          ctx.drawImage(glow, c.x + gx * 0.6 - cw * 0.44, cy + gy * 0.6 - ch * 0.36, cw * 0.88, ch * 0.72);
           ctx.restore();
         }
       }
@@ -2373,21 +2407,6 @@
       // Soft upper-sky atmospheric glow
       ctx.globalCompositeOperation = 'screen';
       const glowR = Math.min(this.width, this.height) * 0.65;
-      const skyGlow = ctx.createRadialGradient(ox, 0, 10, ox, 0, glowR);
-      if (isDay) {
-        skyGlow.addColorStop(0, `rgba(255, 240, 195, ${(0.22 * weatherDim).toFixed(3)})`);
-        skyGlow.addColorStop(0.45, `rgba(255, 224, 155, ${(0.08 * weatherDim).toFixed(3)})`);
-        skyGlow.addColorStop(1, 'rgba(255, 215, 135, 0)');
-      } else {
-        skyGlow.addColorStop(0, `rgba(195, 220, 255, ${(0.16 * weatherDim).toFixed(3)})`);
-        skyGlow.addColorStop(0.45, `rgba(165, 200, 250, ${(0.06 * weatherDim).toFixed(3)})`);
-        skyGlow.addColorStop(1, 'rgba(150, 190, 245, 0)');
-      }
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = skyGlow;
-      ctx.fillRect(0, 0, this.width, glowR);
-
-      // Soft shimmering diagonal rays that break/dim when passing behind clouds
       const rays = [
         { offset: -0.34, spread: 0.085, phase: 0.0, strength: 0.75 },
         { offset: -0.20, spread: 0.11, phase: 1.4, strength: 1.0 },
@@ -2397,9 +2416,38 @@
         { offset: 0.33, spread: 0.10, phase: 5.1, strength: 0.65 },
       ];
       const rgb = isDay ? '255, 238, 185' : '195, 222, 255';
+      const cacheKey = `${Math.round(ox)},${Math.round(oy)},${baseAngle.toFixed(3)},${Math.round(rayLen)},${Math.round(glowR)},${isDay}`;
+      if (!this.sunMoonCache || this.sunMoonCache.key !== cacheKey) {
+        const skyGlow = ctx.createRadialGradient(ox, 0, 10, ox, 0, glowR);
+        if (isDay) {
+          skyGlow.addColorStop(0, 'rgba(255, 240, 195, 0.22)');
+          skyGlow.addColorStop(0.45, 'rgba(255, 224, 155, 0.08)');
+          skyGlow.addColorStop(1, 'rgba(255, 215, 135, 0)');
+        } else {
+          skyGlow.addColorStop(0, 'rgba(195, 220, 255, 0.16)');
+          skyGlow.addColorStop(0.45, 'rgba(165, 200, 250, 0.06)');
+          skyGlow.addColorStop(1, 'rgba(150, 190, 245, 0)');
+        }
+        const rayGrads = rays.map((ray) => {
+          const mid = baseAngle + ray.offset;
+          const grad = ctx.createLinearGradient(ox, oy, ox + Math.cos(mid) * rayLen, oy + Math.sin(mid) * rayLen);
+          grad.addColorStop(0, `rgba(${rgb}, 1)`);
+          grad.addColorStop(0.55, `rgba(${rgb}, 0.35)`);
+          grad.addColorStop(1, `rgba(${rgb}, 0)`);
+          return grad;
+        });
+        this.sunMoonCache = { key: cacheKey, skyGlow, rayGrads };
+      }
+      const cache = this.sunMoonCache;
+      ctx.globalAlpha = weatherDim;
+      ctx.fillStyle = cache.skyGlow;
+      ctx.fillRect(0, 0, this.width, glowR);
+
+      // Soft shimmering diagonal rays that break/dim when passing behind clouds
       const hasClouds = this.settings.clouds && this.clouds.length > 0;
 
-      for (const ray of rays) {
+      for (let i = 0; i < rays.length; i++) {
+        const ray = rays[i];
         const shimmer = 0.65 + 0.35 * Math.sin(this.time * 0.45 + ray.phase);
         const a1 = baseAngle + ray.offset - ray.spread * 0.5;
         const a2 = baseAngle + ray.offset + ray.spread * 0.5;
@@ -2424,12 +2472,8 @@
         }
 
         const alpha = (isDay ? 0.13 : 0.09) * ray.strength * shimmer * weatherDim * cloudOcclusion;
-        const grad = ctx.createLinearGradient(ox, oy, ox + Math.cos(mid) * rayLen, oy + Math.sin(mid) * rayLen);
-        grad.addColorStop(0, `rgba(${rgb}, ${alpha.toFixed(3)})`);
-        grad.addColorStop(0.55, `rgba(${rgb}, ${(alpha * 0.35).toFixed(3)})`);
-        grad.addColorStop(1, `rgba(${rgb}, 0)`);
-
-        ctx.fillStyle = grad;
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = cache.rayGrads[i];
         ctx.beginPath();
         ctx.moveTo(ox, oy);
         ctx.lineTo(ox + Math.cos(a1) * rayLen, oy + Math.sin(a1) * rayLen);
