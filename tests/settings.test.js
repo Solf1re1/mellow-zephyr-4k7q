@@ -2,9 +2,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { DEFAULTS, sanitize } = require('../src/main/settings');
 
-test('settings defaults include cloud controls', () => {
+test('settings defaults include cloud controls and low power', () => {
   assert.equal(DEFAULTS.cloudAmount, 1);
   assert.equal(DEFAULTS.cloudSpeed, 1);
+  assert.equal(DEFAULTS.lowPower, false);
 });
 
 test('sanitize clamps ranges and drops bad values', () => {
@@ -37,6 +38,7 @@ test('sanitize keeps valid values and locations', () => {
     cloudSpeed: 2,
     location: loc,
     units: 'fahrenheit',
+    lowPower: true,
     fps: 30,
   });
   assert.equal(clean.mode, 'live');
@@ -45,6 +47,7 @@ test('sanitize keeps valid values and locations', () => {
   assert.equal(clean.cloudSpeed, 2);
   assert.equal(clean.units, 'fahrenheit');
   assert.equal(clean.fps, 30);
+  assert.equal(clean.lowPower, true);
   assert.deepEqual(clean.location, loc);
 });
 

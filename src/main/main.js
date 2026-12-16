@@ -25,9 +25,11 @@ const uiBackground = () => (nativeTheme.shouldUseDarkColors ? '#202020' : '#f3f3
 const settingsStore = require('./settings');
 const WindowTracker = isMac ? require('./mac-tracker') : require('./win-tracker');
 const media = require('./media');
-const { WeatherService, searchPlaces, seasonalWeather } = require('./weather');
+const log = require('./log');
+const { WeatherService, searchPlaces, locateByIp, seasonalWeather } = require('./weather');
 
 const ROOT = path.join(__dirname, '..', '..');
+const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_DIR);
 const PRELOAD = path.join(__dirname, '..', 'preload.js');
 const CYCLE = ['snow', 'rain', 'storm', 'leaves', 'blossoms'];
 const LABELS = { snow: 'Snow', rain: 'Rain', storm: 'Storm', leaves: 'Autumn Leaves', blossoms: 'Blossoms', clear: 'Calm' };
@@ -49,6 +51,10 @@ let panel = null; // the Quick Panel
 let panelHiddenAt = 0;
 let nowPlayingInfo = null;
 let mediaTimer = null;
+let systemPaused = false;
+let trackerStatus = { state: 'starting', binary: '', message: '' };
+let trackerLastUpdate = 0;
+let lastCoverage = '';
 const overlays = new Map(); // display id -> BrowserWindow
 const weather = new WeatherService();
 
@@ -71,13 +77,17 @@ if (!app.requestSingleInstanceLock()) {
 
 function start() {
   settings = settingsStore.load();
+  log.info(`Panefall ${app.getVersion()} starting (${isPortable ? 'portable' : app.isPackaged ? 'installed' : 'dev'})`);
   applyDockVisibility();
   // Running from source (npm start) the Dock would otherwise show Electron's icon.
   if (isMac && !app.isPackaged) app.dock.setIcon(path.join(ROOT, 'assets', 'icon.png'));
   createTray();
   syncOverlays();
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) {
-    screen.on(event, () => syncOverlays());
+    screen.on(event, () => {
+      syncOverlays();
+      refresh();
+    });
   }
 
   onBattery = powerMonitor.isOnBatteryPower();
@@ -89,10 +99,38 @@ function start() {
     onBattery = false;
     refresh();
   });
-  powerMonitor.on('resume', () => weather.refresh());
+  // Pause drawing while the screen is locked or the computer sleeps.
+  powerMonitor.on('resume', () => {
+    systemPaused = false;
+    log.info('resumed');
+    weather.refresh();
+    refresh();
+  });
+  powerMonitor.on('lock-screen', () => {
+    systemPaused = true;
+    log.info('screen locked');
+    refresh();
+  });
+  powerMonitor.on('unlock-screen', () => {
+    systemPaused = false;
+    log.info('screen unlocked');
+    refresh();
+  });
+  powerMonitor.on('suspend', () => {
+    systemPaused = true;
+    log.info('suspended');
+    refresh();
+  });
 
   tracker = new WindowTracker();
+  trackerStatus = tracker.status || trackerStatus;
+  tracker.on('status', (status) => {
+    trackerStatus = status;
+    log.info(`window tracker ${status.state}${status.message ? `: ${status.message}` : ''}`);
+    if (control && !control.isDestroyed()) control.webContents.send('panefall:state', fullState());
+  });
   tracker.on('update', (report) => {
+    trackerLastUpdate = Date.now();
     const accessibilityChanged = !lastReport || lastReport.accessibility !== report.accessibility;
     lastReport = report;
     broadcast('panefall:windows', report);
@@ -103,16 +141,22 @@ function start() {
       if (!wasPaused) refresh();
     }
     if (accessibilityChanged) refresh();
+    else {
+      const cover = coverageKey();
+      if (cover !== lastCoverage) refresh();
+    }
   });
 
   weather.on('update', (data) => {
     weatherData = data;
     weatherError = null;
+    log.info(`weather updated from ${data.source || 'Open-Meteo'}`);
     maybeAlert(data);
     refresh();
   });
   weather.on('error', (message) => {
     weatherError = message;
+    log.warn(`weather error: ${message}`);
     refresh();
   });
   weather.configure(settings.location, settings.units);
@@ -171,8 +215,19 @@ function updateMouseActivityTracking() {
 
 const isPaused = () => settings.paused ||
   (settings.pauseOnBattery && onBattery) ||
+  systemPaused ||
   (settings.pauseOnMouse && Date.now() < mousePauseUntil) ||
   (settings.pauseOnKey && Date.now() < keyPauseUntil);
+
+/** True when Windows asks apps to reduce motion. */
+function prefersReducedMotion() {
+  try {
+    const animations = systemPreferences.getAnimationSettings && systemPreferences.getAnimationSettings();
+    return Boolean(animations && animations.prefersReducedMotion);
+  } catch {
+    return false;
+  }
+}
 
 /** The weather to show right now: the live weather, or what the user picked. */
 function scene() {
@@ -190,8 +245,10 @@ function scene() {
 /** What the overlays need to draw. */
 function engineSettings() {
   const s = scene();
+  const lowPower = Boolean(settings.lowPower || prefersReducedMotion());
   return {
     paused: isPaused(),
+    lowPower,
     weather: s.weather,
     intensity: s.intensity,
     wind: s.wind,
@@ -218,12 +275,13 @@ function engineSettings() {
     frost: settings.frost,
     rainbow: settings.rainbow,
     keepGroundSnow: settings.keepGroundSnow,
-    fps: settings.fps,
+    fps: lowPower ? 30 : settings.fps,
   };
 }
 
 /** The exe and arguments to start Panefall at login with, or null if there is none. */
 function loginItemOptions() {
+  if (isPortable) return null; // a portable copy can move; do not add a startup entry
   if (app.isPackaged) return { path: process.execPath, args: ['--tray'] };
   const launcher = path.join(__dirname, '..', '..', 'Panefall.exe');
   return require('fs').existsSync(launcher) ? { path: launcher, args: ['--tray'] } : null;
@@ -249,13 +307,28 @@ function fullState() {
     weatherError,
     accessibility: isMac ? systemPreferences.isTrustedAccessibilityClient(false) : true,
     openAtLogin,
-    canOpenAtLogin: app.isPackaged,
+    canOpenAtLogin: app.isPackaged && !isPortable,
     shortcuts: shortcutStatus,
     nowPlaying: nowPlayingInfo,
     panelCollapsed,
     playMode,
     platform: process.platform,
     version: app.getVersion(),
+    reducedMotion: prefersReducedMotion(),
+    diagnostics: {
+      portable: isPortable,
+      logFile: log.file(),
+      tracker: {
+        state: trackerStatus.state || 'unknown',
+        binary: trackerStatus.binary || '',
+        message: trackerStatus.message || '',
+        lastUpdateAt: trackerLastUpdate || null,
+      },
+      weather: {
+        source: weatherData ? weatherData.source || 'Open-Meteo' : null,
+        updatedAt: weatherData ? weatherData.fetchedAt : null,
+      },
+    },
   };
 }
 
@@ -278,16 +351,21 @@ function sendSound() {
 
 /** Pushes the current state everywhere: overlays, tracker, Control Center, menu bar. */
 function refresh() {
-  const engine = engineSettings();
+  const baseEngine = engineSettings();
   // Mouse and key pauses only hide the overlay; the window tracker must keep running
   // so it can still report activity and current windows.
-  const hardPaused = settings.paused || (settings.pauseOnBattery && onBattery);
-  for (const win of overlays.values()) {
+  const hardPaused = settings.paused || (settings.pauseOnBattery && onBattery) || systemPaused;
+  const displays = new Map(screen.getAllDisplays().map((d) => [d.id, d]));
+  for (const [id, win] of overlays) {
     if (win.isDestroyed() || win.webContents.isLoading()) continue;
+    const display = displays.get(id);
+    const covered = display ? overlayCovered(display) : false;
+    const engine = { ...baseEngine, paused: baseEngine.paused || covered };
     if (engine.paused) win.hide();
     else if (!win.isVisible()) win.showInactive();
+    win.webContents.send('panefall:settings', engine);
   }
-  broadcast('panefall:settings', engine);
+  lastCoverage = coverageKey();
   if (tracker) {
     if (hardPaused) tracker.stop();
     else tracker.start();
@@ -379,8 +457,8 @@ const COMMANDS = {
   expandPanel: () => showPanel(),
   media: async (action) => {
     const current = nowPlayingInfo;
-    if (action === 'show' || (current && current.kind === 'player')) {
-      await media.control(action, current); // Music / Spotify directly, or jump to the browser tab
+    if (action === 'show' || (current && (current.kind === 'player' || current.kind === 'win'))) {
+      await media.control(action, current); // Music / Spotify / Windows session directly, or jump to the browser tab
     } else if (settings.mediaKeys && tracker) {
       // Browser music: press the system media keys, which Brave, Chrome and Safari obey.
       // The Accessibility permission check is only needed on macOS.
@@ -394,6 +472,29 @@ const COMMANDS = {
     if (isMac && !systemPreferences.isTrustedAccessibilityClient(false)) requestAccessibility();
   },
   refreshWeather: () => weather.refresh(),
+  restartTracker: () => {
+    if (tracker) tracker.restart();
+    log.info('window tracker restarted');
+    refresh();
+  },
+  resetSettings: () => {
+    settings = { ...settingsStore.DEFAULTS };
+    settingsStore.save(settings);
+    weatherData = null;
+    weatherError = null;
+    weather.configure(settings.location, settings.units);
+    for (const win of overlays.values()) setFullscreenVisibility(win);
+    applyDockVisibility();
+    registerShortcuts();
+    refresh();
+    log.info('settings reset to defaults');
+  },
+  openLogFolder: () => {
+    const fs = require('fs');
+    const file = log.file();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    shell.openPath(path.dirname(file));
+  },
   requestAccessibility: () => requestAccessibility(),
   openAtLogin: (on) => {
     const login = loginItemOptions();
@@ -484,6 +585,14 @@ function registerIpc() {
       return { places: await searchPlaces(query) };
     } catch (err) {
       return { places: [], error: err.message };
+    }
+  });
+  ipcMain.handle('panefall:locate', async (event) => {
+    if (!fromControl(event)) return { error: 'Not allowed' };
+    try {
+      return { place: await locateByIp() };
+    } catch (err) {
+      return { error: err.message };
     }
   });
 }
@@ -579,6 +688,9 @@ function openControlCenter() {
     return { action: 'deny' };
   });
   control.webContents.on('will-navigate', (event) => event.preventDefault());
+  control.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape' && control && !control.isDestroyed()) control.hide();
+  });
   logPageProblems(control, 'control');
 }
 
@@ -636,6 +748,9 @@ function showPanel() {
     });
     panel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     panel.webContents.on('will-navigate', (event) => event.preventDefault());
+    panel.webContents.on('before-input-event', (event, input) => {
+      if (input.type === 'keyDown' && input.key === 'Escape' && !panelCollapsed) hidePanel();
+    });
     logPageProblems(panel, 'panel');
     panel.once('ready-to-show', () => revealPanel());
   } else {
@@ -681,9 +796,9 @@ function hidePanel() {
 
 function startMediaPolling() {
   stopMediaPolling();
-  if (!settings.nowPlaying || !isMac) return;
+  if (!settings.nowPlaying) return;
   pollNowPlaying();
-  mediaTimer = setInterval(pollNowPlaying, 2000);
+  mediaTimer = setInterval(pollNowPlaying, isMac ? 2000 : 3000);
 }
 
 function stopMediaPolling() {
@@ -712,15 +827,48 @@ function syncOverlays() {
     if (!win) {
       overlays.set(display.id, createOverlay(display));
     } else {
-      win.setBounds(display.bounds);
+      win.setBounds(displayBounds(display));
       sendDisplay(win, display);
     }
   }
 }
 
+/** Display bounds in DIP. Some Windows scale setups report bounds smaller than workArea;
+ *  in that case the bounds lost one scale factor, so put it back. */
+function displayBounds(display) {
+  const b = display.bounds;
+  const w = display.workArea;
+  const s = display.scaleFactor || 1;
+  if (s > 1 && (b.width < w.width - 1 || b.height < w.height - 1)) {
+    return {
+      x: Math.round(b.x * s),
+      y: Math.round(b.y * s),
+      width: Math.round(b.width * s),
+      height: Math.round(b.height * s),
+    };
+  }
+  return { x: b.x, y: b.y, width: b.width, height: b.height };
+}
+
+function displayCovered(display) {
+  if (!lastReport || !Array.isArray(lastReport.windows)) return false;
+  const b = displayBounds(display);
+  return lastReport.windows.some(
+    (w) => w.x <= b.x + 2 && w.y <= b.y + 2 && w.x + w.w >= b.x + b.width - 2 && w.y + w.h >= b.y + b.height - 2,
+  );
+}
+
+function overlayCovered(display) {
+  return !settings.overFullscreen && displayCovered(display);
+}
+
+function coverageKey() {
+  return screen.getAllDisplays().map((d) => `${d.id}:${overlayCovered(d) ? 1 : 0}`).join(',');
+}
+
 function createOverlay(display) {
   const win = new BrowserWindow({
-    ...display.bounds,
+    ...displayBounds(display),
     show: false,
     frame: false,
     transparent: true,
@@ -747,7 +895,7 @@ function createOverlay(display) {
   win.setIgnoreMouseEvents(true, { forward: true });
   win.setAlwaysOnTop(true, 'screen-saver');
   setFullscreenVisibility(win);
-  win.setBounds(display.bounds); // cover the whole display, menu bar included
+  win.setBounds(displayBounds(display)); // cover the whole display, menu bar included
 
   let overlayHwnd = null;
   const registerHwnd = () => {
@@ -770,10 +918,11 @@ function createOverlay(display) {
   win.webContents.on('did-finish-load', () => {
     registerHwnd();
     sendDisplay(win, display);
-    win.webContents.send('panefall:settings', engineSettings());
+    const engine = { ...engineSettings(), paused: isPaused() || overlayCovered(display) };
+    win.webContents.send('panefall:settings', engine);
     if (lastReport) win.webContents.send('panefall:windows', lastReport);
     sendSound();
-    if (!isPaused()) win.showInactive();
+    if (!engine.paused) win.showInactive();
   });
   return win;
 }
@@ -792,10 +941,11 @@ function desktopBounds() {
   const all = screen.getAllDisplays();
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const d of all) {
-    minX = Math.min(minX, d.bounds.x);
-    minY = Math.min(minY, d.bounds.y);
-    maxX = Math.max(maxX, d.bounds.x + d.bounds.width);
-    maxY = Math.max(maxY, d.bounds.y + d.bounds.height);
+    const b = displayBounds(d);
+    minX = Math.min(minX, b.x);
+    minY = Math.min(minY, b.y);
+    maxX = Math.max(maxX, b.x + b.width);
+    maxY = Math.max(maxY, b.y + b.height);
   }
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
@@ -803,7 +953,7 @@ function desktopBounds() {
 function sendDisplay(win, display) {
   win.webContents.send('panefall:display', {
     id: display.id,
-    bounds: display.bounds,
+    bounds: displayBounds(display),
     scaleFactor: display.scaleFactor,
     desktop: desktopBounds(),
   });

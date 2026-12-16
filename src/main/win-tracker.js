@@ -48,6 +48,12 @@ class WinWindowTracker extends EventEmitter {
     this.crashes = [];
     this.restartTimer = null;
     this.overlays = new Set();
+    this.status = { state: 'stopped', binary: helperPath(), message: '' };
+  }
+
+  setStatus(state, message = '') {
+    this.status = { state, binary: helperPath(), message };
+    this.emit('status', this.status);
   }
 
   start() {
@@ -66,6 +72,7 @@ class WinWindowTracker extends EventEmitter {
       } catch {}
       this.child = null;
     }
+    this.setStatus('stopped');
   }
 
   pressMediaKey(action) {
@@ -111,7 +118,6 @@ class WinWindowTracker extends EventEmitter {
   }
 
   restart() {
-    if (!this.running) return;
     this.stop();
     this.start();
   }
@@ -120,13 +126,17 @@ class WinWindowTracker extends EventEmitter {
     const bin = helperPath();
     if (!fs.existsSync(bin)) {
       console.warn(`[panefall] window tracker not found at ${bin}. Weather will only collect along the bottom of the screen.`);
+      this.running = false;
+      this.setStatus('missing', 'Window tracker file not found');
       return;
     }
+    this.setStatus('starting');
     const child = spawn(bin, ['--exclude-pid', String(process.pid)], {
       stdio: ['pipe', 'pipe', 'inherit'],
       windowsHide: true,
     });
     this.child = child;
+    this.setStatus('running');
 
     for (const h of this.overlays) {
       try {
@@ -139,7 +149,10 @@ class WinWindowTracker extends EventEmitter {
       if (report) this.emit('update', report);
     });
 
-    child.on('error', (err) => console.error('[panefall] window tracker failed to start:', err.message));
+    child.on('error', (err) => {
+      console.error('[panefall] window tracker failed to start:', err.message);
+      this.setStatus('error', err.message);
+    });
     child.on('exit', (code, signal) => {
       if (this.child === child) this.child = null;
       if (!this.running) return;
@@ -147,8 +160,11 @@ class WinWindowTracker extends EventEmitter {
       this.crashes = this.crashes.filter((t) => now - t < 60_000).concat(now);
       if (this.crashes.length > 5) {
         console.error('[panefall] window tracker keeps exiting; giving up. Weather will only collect along the bottom of the screen.');
+        this.running = false;
+        this.setStatus('failed', 'Window tracker keeps exiting');
         return;
       }
+      this.setStatus('restarting', 'Window tracker closed; restarting');
       this.restartTimer = setTimeout(() => this.spawn(), 1000);
     });
   }
@@ -156,3 +172,4 @@ class WinWindowTracker extends EventEmitter {
 
 module.exports = WinWindowTracker;
 module.exports.parseTrackerLine = parseTrackerLine;
+module.exports.helperPath = helperPath;

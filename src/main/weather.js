@@ -96,7 +96,7 @@ async function getJson(url, timeoutMs = 10_000) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
-    if (!res.ok) throw new Error(`Open-Meteo answered HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`Weather service answered HTTP ${res.status}`);
     return await res.json();
   } catch (err) {
     if (err.name === 'AbortError') throw new Error('Timed out reaching Open-Meteo');
@@ -119,6 +119,23 @@ async function searchPlaces(query) {
   }));
 }
 
+/** Finds the approximate place from the internet address (only when the user asks). */
+async function locateByIp() {
+  const data = await getJson('https://ipwho.is/', 8000);
+  const latitude = Number(data && data.latitude);
+  const longitude = Number(data && data.longitude);
+  if (!data || data.success === false || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    throw new Error((data && data.message) || 'Could not find your location');
+  }
+  return {
+    name: data.city || data.region || 'My location',
+    region: data.region || '',
+    country: data.country || '',
+    latitude,
+    longitude,
+  };
+}
+
 async function fetchWeather(location, units = 'celsius') {
   const params = new URLSearchParams({
     latitude: String(location.latitude),
@@ -133,6 +150,7 @@ async function fetchWeather(location, units = 'celsius') {
   const data = await getJson(`${FORECAST_URL}?${params}`);
   const current = data.current;
   let now = describe(current.weather_code);
+  let source = 'Open-Meteo';
   if (now.weather === 'clear') {
     if ((current.snowfall || 0) > 0) {
       now = { description: 'Light snow', weather: 'snow', intensity: Math.min(0.85, 0.25 + (current.snowfall || 0) * 0.3) };
@@ -141,7 +159,10 @@ async function fetchWeather(location, units = 'celsius') {
       now = { description: 'Light rain', weather: 'rain', intensity: Math.min(0.9, 0.25 + mm * 0.2) };
     } else {
       const wttr = await checkWttrLive(location);
-      if (wttr) now = wttr;
+      if (wttr) {
+        now = wttr;
+        source = 'wttr.in';
+      }
     }
   }
   const h = data.hourly || {};
@@ -166,6 +187,7 @@ async function fetchWeather(location, units = 'celsius') {
       screen: screenWind(current.wind_speed_10m, current.wind_direction_10m),
     },
     hourly,
+    source,
     fetchedAt: Date.now(),
   };
 }
@@ -177,6 +199,7 @@ class WeatherService extends EventEmitter {
     this.location = null;
     this.units = 'celsius';
     this.timer = null;
+    this.retryTimer = null;
     this.data = null;
   }
 
@@ -186,6 +209,8 @@ class WeatherService extends EventEmitter {
     this.units = units;
     if (changed) {
       this.data = null;
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
       this.refresh();
     }
   }
@@ -198,11 +223,15 @@ class WeatherService extends EventEmitter {
 
   stop() {
     clearInterval(this.timer);
+    clearTimeout(this.retryTimer);
     this.timer = null;
+    this.retryTimer = null;
   }
 
   async refresh() {
     if (!this.location) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     const { location, units } = this;
     try {
       const data = await fetchWeather(location, units);
@@ -210,9 +239,12 @@ class WeatherService extends EventEmitter {
       this.data = data;
       this.emit('update', data);
     } catch (err) {
+      if (location !== this.location || units !== this.units) return;
       this.emit('error', err.message);
+      // Keep the last good forecast and try again in one minute.
+      this.retryTimer = setTimeout(() => this.refresh(), 60_000);
     }
   }
 }
 
-module.exports = { WeatherService, searchPlaces, fetchWeather, seasonalWeather, screenWind, describe };
+module.exports = { WeatherService, searchPlaces, locateByIp, fetchWeather, seasonalWeather, screenWind, describe };

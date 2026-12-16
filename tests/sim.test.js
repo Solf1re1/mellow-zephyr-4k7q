@@ -86,6 +86,23 @@ test('cloud speed scales drift and wind pushes clouds', () => {
   assert.ok(Math.abs(windy - (fast + 70 * 0.35)) < 0.001);
 });
 
+test('low power mode makes fewer particles', () => {
+  const engine = loadEngine();
+  engine.warm = true;
+  engine.setSettings({ weather: 'snow', intensity: 0.8, lowPower: false, clouds: false, paused: false });
+  engine.particles = [];
+  engine.spawnCarry = 0;
+  engine.step(1);
+  const normal = engine.particles.length;
+  engine.setSettings({ lowPower: true });
+  engine.particles = [];
+  engine.spawnCarry = 0;
+  engine.step(1);
+  const low = engine.particles.length;
+  assert.ok(normal > 0);
+  assert.ok(low < normal * 0.6, `expected fewer particles in low power (${low} vs ${normal})`);
+});
+
 test('cloud depth gives different sizes and speeds', () => {
   const engine = loadEngine();
   engine.setSettings({ clouds: true, cloudAmount: 2, cloudSpeed: 1, wind: 0 });

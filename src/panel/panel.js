@@ -97,7 +97,7 @@
   }
 
   function renderMusic(np) {
-    $('#music').hidden = state.platform !== 'darwin' || !state.settings.nowPlaying;
+    $('#music').hidden = !state.settings.nowPlaying;
     $('#music').classList.toggle('playing', Boolean(np && np.playing !== false));
     $('#art').dataset.source = np ? np.source : '';
     $('#track-title').textContent = np ? np.title : 'Nothing playing';

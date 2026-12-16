@@ -124,18 +124,21 @@
     }
 
     $('#menu-bar-temp-row').hidden = !mac;
-    $('#now-playing-row').hidden = !mac;
+    $('#now-playing-row').hidden = false;
     $('#quick-panel-note').textContent = mac
       ? 'Clicking the menu-bar icon opens the side panel (off: it shows the menu)'
       : 'Open the side panel from the tray menu or with Ctrl+Alt+S (off: the shortcut opens the Control Center)';
 
-    // Browser music control presses the media keys, which needs Accessibility.
+    // Browser music control presses the media keys, which needs Accessibility on macOS.
     const keysNeedPermission = mac && s.mediaKeys && !state.accessibility;
-    $('#media-keys-row').hidden = !mac;
+    $('#media-keys-row').hidden = false;
+    $('#media-keys-title').textContent = mac ? 'Control browser music' : 'Control music';
     $('#media-keys-allow').hidden = !keysNeedPermission;
     $('#media-keys-note').textContent = keysNeedPermission
       ? 'Needs the Accessibility permission to press the media keys'
-      : "Play, pause and skip Brave, Chrome or Safari from the panel, using the Mac's media keys";
+      : mac
+        ? "Play, pause and skip Brave, Chrome or Safari from the panel, using the Mac's media keys"
+        : 'Play, pause and skip music in apps and browsers from the panel with the Windows media keys';
 
     const login = $('#openAtLogin');
     login.checked = Boolean(state.openAtLogin);
@@ -143,8 +146,45 @@
     $('#login-note').textContent = state.canOpenAtLogin ? 'Start Panefall when you log in' : 'Available in the installed app';
 
     renderWeather();
+    renderDiagnostics();
     renderShortcuts();
     $('#version').textContent = state.version ? `v${state.version}` : '';
+  }
+
+  function renderDiagnostics() {
+    const box = $('#diag');
+    if (!box) return;
+    box.replaceChildren();
+    const d = state.diagnostics || {};
+    const tr = d.tracker || {};
+    const names = {
+      running: 'Running',
+      starting: 'Starting',
+      stopped: 'Stopped',
+      missing: 'Helper file missing',
+      restarting: 'Restarting',
+      failed: 'Stopped after errors',
+      error: 'Error',
+    };
+    const when = (t) => (t ? new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }) : '');
+    const rows = [];
+    const w = state.weather;
+    if (w) {
+      rows.push(['Weather', `${w.source || 'Open-Meteo'}${w.fetchedAt ? ` · updated ${when(w.fetchedAt)}` : ''}`]);
+    } else {
+      rows.push(['Weather', state.weatherError ? `Error: ${state.weatherError}` : state.settings.location ? 'Waiting for data' : 'No place picked']);
+    }
+    if (state.weatherError && w) rows.push(['Last weather error', state.weatherError]);
+    if (tr.state) {
+      rows.push(['Window tracker', `${names[tr.state] || tr.state}${tr.lastUpdateAt ? ` · last seen ${when(tr.lastUpdateAt)}` : ''}${tr.message ? ` · ${tr.message}` : ''}`]);
+    }
+    rows.push(['Graphics', state.reducedMotion ? 'Reduced motion is on in Windows settings' : 'Normal']);
+    if (d.portable) rows.push(['Version', `${state.version || ''} · portable`]);
+    for (const [label, value] of rows) {
+      const row = el('div', 'diag-row');
+      row.append(el('span', 'diag-label', label), el('span', '', value));
+      box.append(row);
+    }
   }
 
   function statusLine() {
@@ -177,10 +217,14 @@
 
     const kind = w.scene.weather === 'clear' ? (w.isDay ? 'clear' : 'night') : w.scene.weather;
     const what = el('div', 'what');
+    const stamp = w.fetchedAt ? new Date(w.fetchedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+    const sourceLine = [w.source || 'Open-Meteo', stamp ? `updated ${stamp}` : ''].filter(Boolean).join(' · ');
     what.append(
       el('b', '', w.description),
       el('small', '', `${placeLabel(w.location)} · wind ${Math.round(w.wind.speed)} km/h from ${compass(w.wind.direction)}`),
+      el('small', 'source', sourceLine),
     );
+    if (state.weatherError) what.append(el('small', 'source error', `Last update failed: ${state.weatherError}`));
     now.append(icon(kind, 'big'), el('span', 'temp', temperature(w.temperature)), what);
 
     w.hourly.slice(0, 10).forEach((h, i) => {
@@ -267,6 +311,11 @@
   $('#sweep').addEventListener('click', () => api.command('sweep'));
   $('#snowman').addEventListener('click', () => api.command('snowman'));
   $('#plow').addEventListener('click', () => api.command('plow'));
+  $('#openLog').addEventListener('click', () => api.command('openLogFolder'));
+  $('#restartTracker').addEventListener('click', () => api.command('restartTracker'));
+  $('#resetSettings').addEventListener('click', () => {
+    if (confirm('Reset all Panefall settings to their defaults?')) api.command('resetSettings');
+  });
   $('#dock-allow').addEventListener('click', () => api.command('requestAccessibility'));
   $('#media-keys-allow').addEventListener('click', () => api.command('requestAccessibility'));
   // Turning it on asks for the permission right away if it's missing.
@@ -338,6 +387,30 @@
     if (!event.target.closest('.place')) placeList.hidden = true;
   });
 
+  const locateButton = $('#locate');
+  if (locateButton) {
+    locateButton.addEventListener('click', async () => {
+      locateButton.disabled = true;
+      const oldText = locateButton.textContent;
+      locateButton.textContent = 'Finding…';
+      try {
+        const result = (await api.locate()) || {};
+        if (result.place) {
+          placeInput.value = '';
+          placeList.hidden = true;
+          send({ location: result.place, mode: 'live', paused: false });
+        } else {
+          showPlaces({ error: result.error || 'Could not find your location' });
+        }
+      } catch (err) {
+        showPlaces({ error: err.message || 'Could not find your location' });
+      } finally {
+        locateButton.disabled = false;
+        locateButton.textContent = oldText;
+      }
+    });
+  }
+
   function showPlaces({ places = [], error }) {
     placeList.replaceChildren();
     if (error) placeList.append(el('li', 'empty', `Search failed: ${error}`));
@@ -392,6 +465,7 @@
       lightning: true,
       umbrella: true,
       overFullscreen: false,
+      lowPower: false,
       fps: 60,
       pauseOnBattery: false,
       dryWeather: 'seasonal',
@@ -446,6 +520,7 @@
               scene: { weather: 'snow', intensity: 0.3 },
               wind: { speed: 18, direction: 250, screen: 0.4 },
               hourly,
+              source: 'Open-Meteo',
               fetchedAt: Date.now(),
             }
           : null,
@@ -453,6 +528,13 @@
         accessibility: true,
         openAtLogin: true,
         canOpenAtLogin: true,
+        reducedMotion: false,
+        diagnostics: {
+          portable: false,
+          logFile: 'logs/panefall.log',
+          tracker: { state: 'running', message: '', lastUpdateAt: Date.now() },
+          weather: { source: 'Open-Meteo', updatedAt: Date.now() },
+        },
         shortcuts: shortcuts.map((s) => ({ ...s, enabled: settings.shortcuts, registered: settings.shortcuts })),
         platform: 'darwin',
         version: '0.1.0',
@@ -473,6 +555,7 @@
       searchPlaces: async (query) => ({
         places: samplePlaces.filter((p) => p.name.toLowerCase().includes(query.toLowerCase())),
       }),
+      locate: async () => ({ place: reykjavik }),
       onState: (callback) => listeners.push(callback),
     };
   }

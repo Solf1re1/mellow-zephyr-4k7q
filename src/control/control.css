@@ -813,6 +813,64 @@ kbd {
 
 /* ---------------------------------------------------------------- footer */
 
+.place-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.place-row .place {
+  flex: 1;
+  min-width: 0;
+}
+
+.locate {
+  flex: none;
+  white-space: nowrap;
+}
+
+.diag {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+}
+
+.diag-row {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+}
+
+.diag-label {
+  color: var(--muted);
+  flex: none;
+}
+
+.diag-row > span:last-child {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.diag-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.button.danger {
+  color: var(--danger, #c42b1c);
+}
+
+.what .source {
+  opacity: 0.75;
+}
+
+.what .source.error {
+  color: var(--danger, #c42b1c);
+  opacity: 1;
+}
+
 .footer {
   display: flex;
   align-items: center;
@@ -867,5 +925,30 @@ kbd {
 
   .footer {
     flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .card,
+  .button,
+  input,
+  select,
+  button {
+    border: 1px solid CanvasText;
+  }
+
+  :focus-visible {
+    outline: 2px solid Highlight;
   }
 }

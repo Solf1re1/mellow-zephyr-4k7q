@@ -5,6 +5,7 @@
 // It only talks to apps that are already running, so it never launches one. The first time,
 // macOS asks whether Panefall may control each app.
 const { execFile } = require('child_process');
+const winMedia = process.platform === 'win32' ? require('./media-win') : null;
 
 const PLAYERS = ['Spotify', 'Music'];
 const BROWSERS = [
@@ -121,6 +122,7 @@ async function fromBrowser({ app, chromium }) {
 
 /** What's playing (or open to play), or null. */
 async function nowPlaying() {
+  if (winMedia) return winMedia.nowPlaying();
   const running = await runningApps();
   for (const player of PLAYERS) {
     if (!running.has(player)) continue;
@@ -146,6 +148,7 @@ async function nowPlaying() {
 /** action: 'playpause' | 'next' | 'previous' for players, or 'show' to jump to a browser tab. */
 async function control(action, current) {
   if (!current) return false;
+  if (current.kind === 'win' && winMedia) return winMedia.control(action, current);
   try {
     if (current.kind === 'browser') {
       // Browsers can't be told to pause a tab, so the card takes you to the tab instead.

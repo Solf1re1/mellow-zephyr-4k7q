@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { describe, seasonalWeather, screenWind, fetchWeather } = require('../src/main/weather');
+const { describe, seasonalWeather, screenWind, fetchWeather, locateByIp, WeatherService } = require('../src/main/weather');
 
 test('describe maps weather codes to scenes', () => {
   assert.deepEqual(describe(0), { description: 'Clear', weather: 'clear', intensity: 0 });
@@ -67,7 +67,69 @@ test('fetchWeather parses forecast data and falls back to wttr when clear', asyn
     assert.equal(data.wind.speed, 20);
     assert.equal(data.wind.screen, 0.5);
     assert.ok(calls.some((url) => url.includes('wttr.in')));
+    assert.equal(data.source, 'wttr.in');
   } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('locateByIp returns a place from the internet address', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    json: async () => ({ success: true, city: 'Paris', region: 'Île-de-France', country: 'France', latitude: 48.85, longitude: 2.35 }),
+  });
+  try {
+    assert.deepEqual(await locateByIp(), {
+      name: 'Paris',
+      region: 'Île-de-France',
+      country: 'France',
+      latitude: 48.85,
+      longitude: 2.35,
+    });
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('locateByIp rejects failed lookups', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = async () => ({ ok: true, json: async () => ({ success: false, message: 'reserved range' }) });
+  try {
+    await assert.rejects(locateByIp(), /reserved range/);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('WeatherService keeps the last forecast and recovers after an error', async () => {
+  const originalFetch = global.fetch;
+  const service = new WeatherService();
+  const events = [];
+  service.on('update', (data) => events.push(['update', data]));
+  service.on('error', (msg) => events.push(['error', msg]));
+  try {
+    global.fetch = async () => { throw new Error('offline'); };
+    service.configure({ name: 'Test', latitude: 40, longitude: -79 }, 'celsius');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(events.some((e) => e[0] === 'error'));
+    service.data = { stale: true };
+    global.fetch = async (url) => {
+      if (String(url).includes('wttr.in')) return { ok: true, json: async () => ({}) };
+      return {
+        ok: true,
+        json: async () => ({
+          current: { temperature_2m: 2, weather_code: 71, wind_speed_10m: 5, wind_direction_10m: 0, is_day: 1 },
+          hourly: { time: ['2026-12-16T10:00'], temperature_2m: [2], weather_code: [71], precipitation_probability: [80] },
+        }),
+      };
+    };
+    await service.refresh();
+    assert.ok(events.some((e) => e[0] === 'update' && e[1].source === 'Open-Meteo'));
+    service.configure(null, 'celsius');
+    service.stop();
+  } finally {
+    service.stop();
     global.fetch = originalFetch;
   }
 });

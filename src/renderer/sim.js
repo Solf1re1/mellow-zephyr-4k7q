@@ -79,6 +79,7 @@
     frost: false,
     rainbow: false,
     keepGroundSnow: true,
+    lowPower: false,
     location: null, // { name, region, country, latitude, longitude } — used for sun/moon position
   };
 
@@ -1014,7 +1015,8 @@
 
     prewarm(weather) {
       // Fill the screen with weather already in flight instead of starting from an empty sky.
-      const perSecond = weather.rate(this.settings.intensity) * (this.width / 1000);
+      const rateScale = this.settings.lowPower ? 0.4 : 1;
+      const perSecond = weather.rate(this.settings.intensity) * rateScale * (this.width / 1000);
       const count = Math.min(MAX_PARTICLES * 0.6, perSecond * (this.height / weather.speed));
       for (let i = 0; i < count; i++) this.spawn(rand(0, this.height));
     }
@@ -1035,7 +1037,7 @@
       this.wind = this.settings.wind * MAX_WIND + weather.gust * gusts;
       this.stepGust(dt);
 
-      this.spawnCarry += weather.rate(this.settings.intensity) * (this.width / 1000) * dt;
+      this.spawnCarry += weather.rate(this.settings.intensity) * (this.settings.lowPower ? 0.4 : 1) * (this.width / 1000) * dt;
       while (this.spawnCarry >= 1) {
         this.spawnCarry -= 1;
         this.spawn();

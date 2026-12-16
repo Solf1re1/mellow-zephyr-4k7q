@@ -35,6 +35,7 @@ const DEFAULTS = Object.freeze({
   rainbow: false, // iridescent pastel colors on snowflakes
   keepGroundSnow: true, // ground snow lingers much longer after snow stops
   overFullscreen: false,
+  lowPower: false, // 30 fps and fewer flakes
   fps: 60, // 30 or 60
   pauseOnBattery: false,
   pauseOnMouse: false, // pause while moving the mouse
@@ -104,6 +105,7 @@ const SCHEMA = {
   rainbow: bool,
   keepGroundSnow: bool,
   overFullscreen: bool,
+  lowPower: bool,
   fps: oneOf(30, 60),
   pauseOnBattery: bool,
   pauseOnMouse: bool,

@@ -38,10 +38,13 @@
           </div>
 
           <div id="live" class="live" hidden>
-            <div class="place">
-              <svg class="icon" viewBox="0 0 24 24"><use href="#i-pin" /></svg>
-              <input id="place" type="search" placeholder="Search for your city" autocomplete="off" spellcheck="false" aria-label="Search for a place" />
-              <ul id="places" class="places" hidden></ul>
+            <div class="place-row">
+              <div class="place">
+                <svg class="icon" viewBox="0 0 24 24"><use href="#i-pin" /></svg>
+                <input id="place" type="search" placeholder="Search for your city" autocomplete="off" spellcheck="false" aria-label="Search for a place" />
+                <ul id="places" class="places" hidden></ul>
+              </div>
+              <button id="locate" class="button small locate" type="button" title="Find your city from your internet address">Use my location</button>
             </div>
             <div id="now" class="now"></div>
             <ol id="hours" class="hours"></ol>
@@ -183,6 +186,10 @@
               <input type="checkbox" data-setting="pauseOnBattery" />
             </label>
             <label class="toggle">
+              <span><b>Low power mode</b><small>30 fps and fewer flakes to save battery</small></span>
+              <input type="checkbox" data-setting="lowPower" />
+            </label>
+            <label class="toggle">
               <span><b>Pause on mouse move</b><small>Temporarily hides falling weather while moving the mouse</small></span>
               <input type="checkbox" data-setting="pauseOnMouse" />
             </label>
@@ -252,9 +259,9 @@
             <input type="checkbox" data-setting="nowPlaying" />
           </label>
           <div class="toggle" id="media-keys-row">
-            <span><b>Control browser music</b><small id="media-keys-note">Play, pause and skip Brave, Chrome or Safari from the panel, using the Mac's media keys</small></span>
+            <span><b id="media-keys-title">Control browser music</b><small id="media-keys-note">Play, pause and skip Brave, Chrome or Safari from the panel, using the Mac's media keys</small></span>
             <button id="media-keys-allow" class="button small" type="button" hidden>Allow…</button>
-            <input type="checkbox" data-setting="mediaKeys" aria-label="Control browser music" />
+            <input type="checkbox" data-setting="mediaKeys" aria-label="Control music" />
           </div>
         </section>
 
@@ -262,6 +269,16 @@
           <h2>Wallpapers</h2>
           <div class="walls" id="walls"></div>
           <p class="note" id="wall-note">Painted for your screen. Click one to make it your desktop picture.</p>
+        </section>
+
+        <section class="card" id="diagnostics">
+          <h2>Diagnostics</h2>
+          <div id="diag" class="diag"></div>
+          <div class="diag-actions">
+            <button id="openLog" class="button small" type="button">Open log folder</button>
+            <button id="restartTracker" class="button small" type="button">Restart window tracker</button>
+            <button id="resetSettings" class="button small danger" type="button">Reset settings…</button>
+          </div>
         </section>
 
         <section class="card">

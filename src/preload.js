@@ -21,5 +21,6 @@ contextBridge.exposeInMainWorld('panefall', {
   update: (patch) => ipcRenderer.invoke('panefall:update', patch),
   command: (name, arg) => ipcRenderer.invoke('panefall:command', name, arg),
   searchPlaces: (query) => ipcRenderer.invoke('panefall:searchPlaces', query),
+  locate: () => ipcRenderer.invoke('panefall:locate'),
   onState: listen('panefall:state'),
 });

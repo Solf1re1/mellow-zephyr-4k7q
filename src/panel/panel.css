@@ -854,4 +854,25 @@ input[type='range']:disabled {
   .eq i {
     animation: none;
   }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (forced-colors: active) {
+  button,
+  input {
+    border: 1px solid CanvasText;
+  }
+
+  button:focus-visible,
+  input:focus-visible {
+    outline: 2px solid Highlight;
+  }
 }
