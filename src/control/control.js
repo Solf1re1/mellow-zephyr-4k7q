@@ -130,15 +130,13 @@
       : 'Open the side panel from the tray menu or with Ctrl+Alt+S (off: the shortcut opens the Control Center)';
 
     // Browser music control presses the media keys, which needs Accessibility on macOS.
+    // Windows uses the system media session instead, so this row is macOS only.
     const keysNeedPermission = mac && s.mediaKeys && !state.accessibility;
-    $('#media-keys-row').hidden = false;
-    $('#media-keys-title').textContent = mac ? 'Control browser music' : 'Control music';
+    $('#media-keys-row').hidden = !mac;
     $('#media-keys-allow').hidden = !keysNeedPermission;
     $('#media-keys-note').textContent = keysNeedPermission
       ? 'Needs the Accessibility permission to press the media keys'
-      : mac
-        ? "Play, pause and skip Brave, Chrome or Safari from the panel, using the Mac's media keys"
-        : 'Play, pause and skip music in apps and browsers from the panel with the Windows media keys';
+      : "Play, pause and skip Brave, Chrome or Safari from the panel, using the Mac's media keys";
 
     const login = $('#openAtLogin');
     login.checked = Boolean(state.openAtLogin);

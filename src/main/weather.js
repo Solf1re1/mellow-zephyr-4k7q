@@ -99,7 +99,7 @@ async function getJson(url, timeoutMs = 10_000) {
     if (!res.ok) throw new Error(`Weather service answered HTTP ${res.status}`);
     return await res.json();
   } catch (err) {
-    if (err.name === 'AbortError') throw new Error('Timed out reaching Open-Meteo');
+    if (err.name === 'AbortError') throw new Error('Timed out waiting for the server');
     throw err;
   } finally {
     clearTimeout(timer);

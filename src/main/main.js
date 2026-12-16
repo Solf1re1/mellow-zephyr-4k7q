@@ -51,8 +51,8 @@ let panel = null; // the Quick Panel
 let panelHiddenAt = 0;
 let nowPlayingInfo = null;
 let mediaTimer = null;
+let mediaPolling = false;
 let systemPaused = false;
-let trackerStatus = { state: 'starting', binary: '', message: '' };
 let trackerLastUpdate = 0;
 let lastCoverage = '';
 const overlays = new Map(); // display id -> BrowserWindow
@@ -72,6 +72,7 @@ if (!app.requestSingleInstanceLock()) {
     globalShortcut.unregisterAll();
     if (tracker) tracker.stop();
     weather.stop();
+    media.stop();
   });
 }
 
@@ -123,9 +124,7 @@ function start() {
   });
 
   tracker = new WindowTracker();
-  trackerStatus = tracker.status || trackerStatus;
   tracker.on('status', (status) => {
-    trackerStatus = status;
     log.info(`window tracker ${status.state}${status.message ? `: ${status.message}` : ''}`);
     if (control && !control.isDestroyed()) control.webContents.send('panefall:state', fullState());
   });
@@ -298,6 +297,7 @@ function fullState() {
       openAtLogin = false;
     }
   }
+  const trackerInfo = (tracker && tracker.status) || {};
   return {
     settings,
     scene: scene(),
@@ -319,9 +319,9 @@ function fullState() {
       portable: isPortable,
       logFile: log.file(),
       tracker: {
-        state: trackerStatus.state || 'unknown',
-        binary: trackerStatus.binary || '',
-        message: trackerStatus.message || '',
+        state: trackerInfo.state || (tracker ? (isMac ? 'running' : 'starting') : 'starting'),
+        binary: trackerInfo.binary || '',
+        message: trackerInfo.message || '',
         lastUpdateAt: trackerLastUpdate || null,
       },
       weather: {
@@ -334,11 +334,12 @@ function fullState() {
 
 /** Sound plays from one overlay only: the one on the main display. */
 function sendSound() {
-  const primary = screen.getPrimaryDisplay().id;
+  const primary = screen.getPrimaryDisplay();
+  const playing = settings.soundOn && !isPaused() && !overlayCovered(primary);
   for (const [id, win] of overlays) {
     if (win.isDestroyed()) continue;
     win.webContents.send('panefall:sound', {
-      on: settings.soundOn && !isPaused() && id === primary,
+      on: playing && id === primary.id,
       master: settings.soundMaster,
       rain: settings.soundRain,
       wind: settings.soundWind,
@@ -465,7 +466,7 @@ const COMMANDS = {
       if (!isMac || systemPreferences.isTrustedAccessibilityClient(false)) tracker.pressMediaKey(action);
       else requestAccessibility();
     }
-    setTimeout(pollNowPlaying, 400);
+    pollNowPlaying();
   },
   enableMediaKeys: () => {
     update({ mediaKeys: true });
@@ -798,19 +799,26 @@ function startMediaPolling() {
   stopMediaPolling();
   if (!settings.nowPlaying) return;
   pollNowPlaying();
-  mediaTimer = setInterval(pollNowPlaying, isMac ? 2000 : 3000);
+  mediaTimer = setInterval(pollNowPlaying, 2000);
 }
 
 function stopMediaPolling() {
   clearInterval(mediaTimer);
   mediaTimer = null;
+  media.stop();
 }
 
 async function pollNowPlaying() {
-  const info = settings.nowPlaying ? await media.nowPlaying() : null;
-  if (JSON.stringify(info) === JSON.stringify(nowPlayingInfo)) return;
-  nowPlayingInfo = info;
-  if (panel && !panel.isDestroyed()) panel.webContents.send('panefall:state', fullState());
+  if (mediaPolling || !settings.nowPlaying) return;
+  mediaPolling = true;
+  try {
+    const info = await media.nowPlaying();
+    if (JSON.stringify(info) === JSON.stringify(nowPlayingInfo)) return;
+    nowPlayingInfo = info;
+    if (panel && !panel.isDestroyed()) panel.webContents.send('panefall:state', fullState());
+  } finally {
+    mediaPolling = false;
+  }
 }
 
 function syncOverlays() {

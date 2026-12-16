@@ -1,9 +1,13 @@
 // "Now playing" on Windows through the system media session (Spotify, browsers, etc.).
-// PowerShell reads the Windows media session; controls use the native helper's media keys.
-const { execFile } = require('child_process');
+// One PowerShell helper runs while the Quick Panel is open: it reads one JSON command per
+// line and writes one JSON reply per line, so polling does not start PowerShell every time.
+const { spawn } = require('child_process');
 
-const PREAMBLE = `
+const WORKER_SCRIPT = `
 $ErrorActionPreference = 'Stop'
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+[Console]::InputEncoding = $utf8
+[Console]::OutputEncoding = $utf8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -like 'IAsyncOperation*' })[0]
 function Await($op, $type) {
@@ -14,33 +18,64 @@ function Await($op, $type) {
 }
 [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
 $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+function Send($value) {
+  Write-Output ($value | ConvertTo-Json -Compress -Depth 4)
+}
+while ($true) {
+  $line = [Console]::In.ReadLine()
+  if ($null -eq $line) { break }
+  try {
+    $msg = $line | ConvertFrom-Json
+    if ($msg.cmd -eq 'query') {
+      $first = $null
+      $playing = $null
+      foreach ($s in @($mgr.GetSessions())) {
+        $info = $s.GetPlaybackInfo()
+        $props = Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+        if (-not $props.Title) { continue }
+        $item = [pscustomobject]@{
+          appId = $s.SourceAppUserModelId
+          title = $props.Title
+          artist = $props.Artist
+          playing = ([string]$info.PlaybackStatus -eq 'Playing')
+        }
+        if ($item.playing) { $playing = $item; break }
+        if (-not $first) { $first = $item }
+      }
+      $best = $playing
+      if (-not $best) { $best = $first }
+      Send @{ ok = $true; item = $best }
+    } elseif ($msg.cmd -eq 'control') {
+      $target = $null
+      foreach ($s in @($mgr.GetSessions())) {
+        if ($s.SourceAppUserModelId -eq $msg.appId) { $target = $s; break }
+      }
+      $done = $false
+      if ($target) {
+        $op = $null
+        switch ($msg.action) {
+          'playpause' { $op = $target.TryTogglePlayPauseAsync() }
+          'next' { $op = $target.TrySkipNextAsync() }
+          'previous' { $op = $target.TrySkipPreviousAsync() }
+        }
+        if ($op) {
+          $t = $asTask.MakeGenericMethod([System.Boolean]).Invoke($null, @($op))
+          $t.Wait(-1) | Out-Null
+          $done = $t.Result
+        }
+      }
+      Send @{ ok = $true; done = $done }
+    }
+  } catch {
+    Send @{ ok = $false; error = $_.Exception.Message }
+  }
+}
 `;
 
-const QUERY = `${PREAMBLE}
-$best = $null
-foreach ($s in @($mgr.GetSessions())) {
-  $info = $s.GetPlaybackInfo()
-  $props = Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
-  if (-not $props.Title) { continue }
-  $status = [string]$info.PlaybackStatus
-  $item = [pscustomobject]@{ app = $s.SourceAppUserModelId; title = $props.Title; artist = $props.Artist; status = $status }
-  if ($status -eq 'Playing') { $best = $item; break }
-  if (-not $best) { $best = $item }
-}
-if ($best) { $best | ConvertTo-Json -Compress }
-`;
-
-function runPowerShell(script, timeout = 3000) {
-  return new Promise((resolve, reject) => {
-    const encoded = Buffer.from(script, 'utf16le').toString('base64');
-    execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-      { timeout, windowsHide: true },
-      (err, stdout) => (err ? reject(err) : resolve(String(stdout).trim())),
-    );
-  });
-}
+let worker = null;
+let pending = null;
+let buffer = '';
+let chain = Promise.resolve();
 
 function appName(appId) {
   const id = String(appId || '').toLowerCase();
@@ -54,58 +89,116 @@ function appName(appId) {
   return tail.replace(/\.exe$/i, '');
 }
 
-async function nowPlaying() {
-  try {
-    const out = await runPowerShell(QUERY);
-    if (!out) return null;
-    const raw = JSON.parse(out);
-    if (!raw || !raw.title) return null;
-    const source = appName(raw.app);
-    return {
-      source,
-      kind: 'win',
-      app: source,
-      playing: raw.status === 'Playing',
-      title: raw.title,
-      artist: raw.artist || '',
-    };
-  } catch {
-    return null;
+function finish(reply) {
+  if (!pending) return;
+  const request = pending;
+  pending = null;
+  clearTimeout(request.timer);
+  request.resolve(reply);
+}
+
+function stop() {
+  if (pending) {
+    clearTimeout(pending.timer);
+    pending.resolve({ ok: false });
+    pending = null;
+  }
+  const child = worker;
+  worker = null;
+  buffer = '';
+  if (child) {
+    try {
+      child.stdin.end();
+      child.kill();
+    } catch {}
   }
 }
 
-function quote(value) {
-  return String(value || '').replace(/'/g, "''");
+function ensureWorker() {
+  if (worker && !worker.killed) return worker;
+  const encoded = Buffer.from(WORKER_SCRIPT, 'utf16le').toString('base64');
+  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+    stdio: ['pipe', 'pipe', 'ignore'],
+    windowsHide: true,
+  });
+  worker = child;
+  buffer = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      try {
+        finish(JSON.parse(line));
+      } catch {}
+    }
+  });
+  const lost = () => {
+    if (worker !== child) return;
+    worker = null;
+    buffer = '';
+    finish({ ok: false });
+  };
+  child.on('error', lost);
+  child.on('exit', lost);
+  return child;
+}
+
+function send(message, timeoutMs = 4000) {
+  const run = () =>
+    new Promise((resolve) => {
+      let child;
+      try {
+        child = ensureWorker();
+      } catch {
+        resolve({ ok: false });
+        return;
+      }
+      const timer = setTimeout(() => {
+        if (pending && pending.timer === timer) {
+          pending = null;
+          stop();
+          resolve({ ok: false });
+        }
+      }, timeoutMs);
+      pending = { resolve, timer };
+      try {
+        child.stdin.write(`${JSON.stringify(message)}\n`);
+      } catch {
+        clearTimeout(timer);
+        pending = null;
+        resolve({ ok: false });
+      }
+    });
+  const result = chain.then(run, run);
+  chain = result.then(() => null, () => null);
+  return result;
+}
+
+async function nowPlaying() {
+  const reply = await send({ cmd: 'query' });
+  const raw = reply && reply.ok && reply.item;
+  if (!raw || !raw.title) return null;
+  const source = appName(raw.appId);
+  return {
+    source,
+    kind: 'win',
+    app: source,
+    appId: raw.appId,
+    playing: Boolean(raw.playing),
+    title: raw.title,
+    artist: raw.artist || '',
+  };
 }
 
 /** Sends play / pause / skip to the Windows media session that is playing. */
 async function control(action, current) {
   if (!['playpause', 'next', 'previous'].includes(action)) return false;
-  const match = quote((current && (current.source || current.app)) || '').toLowerCase();
-  const script = `${PREAMBLE}
-$match = '${match}'
-$session = $null
-foreach ($s in @($mgr.GetSessions())) {
-  $id = $s.SourceAppUserModelId.ToLower()
-  if ($match -and $id.Contains($match)) { $session = $s; break }
-  if (-not $session) { $session = $s }
-}
-if ($session) {
-  switch ('${action}') {
-    'playpause' { $op = $session.TryTogglePlayPauseAsync() }
-    'next' { $op = $session.TrySkipNextAsync() }
-    'previous' { $op = $session.TrySkipPreviousAsync() }
-  }
-  $t = $asTask.MakeGenericMethod([System.Boolean]).Invoke($null, @($op))
-  $t.Wait(-1) | Out-Null
-  if ($t.Result) { 'ok' }
-}
-`;
-  try {
-    return (await runPowerShell(script)) === 'ok';
-  } catch {
-    return false;
-  }
+  const reply = await send({ cmd: 'control', action, appId: (current && current.appId) || '' });
+  return Boolean(reply && reply.ok && reply.done);
 }
 
-module.exports = { nowPlaying, control, appName, QUERY };
+module.exports = { nowPlaying, control, stop, appName };

@@ -18,6 +18,7 @@
   const GRAVITY = 980; // px/s², for clumps, splashes and drops running off the glass
   const MAX_PARTICLES = 5000;
   const MAX_BEADS = 360;
+  const LOW_POWER_RATE = 0.4; // share of particles spawned in low power mode
   const TAU = Math.PI * 2;
 
   // Particle kinds.
@@ -1015,7 +1016,7 @@
 
     prewarm(weather) {
       // Fill the screen with weather already in flight instead of starting from an empty sky.
-      const rateScale = this.settings.lowPower ? 0.4 : 1;
+      const rateScale = this.settings.lowPower ? LOW_POWER_RATE : 1;
       const perSecond = weather.rate(this.settings.intensity) * rateScale * (this.width / 1000);
       const count = Math.min(MAX_PARTICLES * 0.6, perSecond * (this.height / weather.speed));
       for (let i = 0; i < count; i++) this.spawn(rand(0, this.height));
@@ -1037,7 +1038,7 @@
       this.wind = this.settings.wind * MAX_WIND + weather.gust * gusts;
       this.stepGust(dt);
 
-      this.spawnCarry += weather.rate(this.settings.intensity) * (this.settings.lowPower ? 0.4 : 1) * (this.width / 1000) * dt;
+      this.spawnCarry += weather.rate(this.settings.intensity) * (this.settings.lowPower ? LOW_POWER_RATE : 1) * (this.width / 1000) * dt;
       while (this.spawnCarry >= 1) {
         this.spawnCarry -= 1;
         this.spawn();

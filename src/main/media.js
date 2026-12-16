@@ -164,4 +164,8 @@ async function control(action, current) {
   }
 }
 
-module.exports = { nowPlaying, control, parseTitle };
+function stop() {
+  if (winMedia) winMedia.stop();
+}
+
+module.exports = { nowPlaying, control, stop, parseTitle };

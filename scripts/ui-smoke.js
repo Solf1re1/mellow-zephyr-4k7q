@@ -134,19 +134,17 @@ async function main() {
         cloudAmount: document.querySelector('output[data-for="cloudAmount"]').textContent,
         cloudSpeed: document.querySelector('output[data-for="cloudSpeed"]').textContent,
         hasLowPower: Boolean(document.querySelector('[data-setting="lowPower"]')),
-        musicTitle: document.querySelector('#media-keys-title').textContent,
         diagText: document.querySelector('#diag').textContent,
         locateExists: Boolean(document.querySelector('#locate')),
       };
     })()`);
     assert.match(state.status, /Snowing/);
     assert.equal(state.nowPlayingHidden, false);
-    assert.equal(state.mediaRowHidden, false);
+    assert.equal(state.mediaRowHidden, true);
     assert.equal(state.menuBarHidden, true);
     assert.equal(state.cloudAmount, '150%');
     assert.equal(state.cloudSpeed, '×2.0');
     assert.equal(state.hasLowPower, true);
-    assert.equal(state.musicTitle, 'Control music');
     assert.match(state.diagText, /Window tracker/);
     assert.equal(state.locateExists, true);
 
@@ -194,9 +192,7 @@ async function main() {
     await sleep(700);
     const panelState = await panel.eval(`({
       musicHidden: document.querySelector('#music').hidden,
-      title: document.querySelector('#track-title').textContent,
       playLabel: document.querySelector('#play-label').textContent,
-      status: document.querySelector('#temp') ? document.querySelector('#temp').textContent : '',
     })`);
     assert.equal(panelState.musicHidden, false);
     assert.match(panelState.playLabel, /Play with the weather/);
