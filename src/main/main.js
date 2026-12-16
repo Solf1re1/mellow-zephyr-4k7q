@@ -238,9 +238,9 @@ function scene() {
       kind = seasonalWeather(new Date(), weatherData.location.latitude);
       intensity = 0.3;
     }
-    return { weather: kind, intensity, wind: weatherData.wind.screen, cloudWind: weatherData.wind.cloud ?? null, live: true };
+    return { weather: kind, intensity, wind: weatherData.wind.screen, cloudWind: weatherData.wind.cloud ?? null, cloudCover: weatherData.cloudCover ?? null, live: true };
   }
-  return { weather: settings.weather, intensity: settings.intensity, wind: settings.wind, cloudWind: null, live: false };
+  return { weather: settings.weather, intensity: settings.intensity, wind: settings.wind, cloudWind: null, cloudCover: null, live: false };
 }
 
 /** What the overlays need to draw. */
@@ -265,6 +265,7 @@ function engineSettings() {
     cloudAmount: settings.cloudAmount,
     cloudSpeed: settings.cloudSpeed,
     cloudWind: s.cloudWind,
+    cloudCover: s.cloudCover,
     sunMoon: settings.sunMoon,
     location: settings.location,
     plow: settings.plow,

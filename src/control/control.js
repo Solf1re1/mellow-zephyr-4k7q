@@ -507,7 +507,7 @@
       return {
         preview: true,
         settings,
-        scene: live ? { weather: 'snow', intensity: 0.3, wind: 0.4, live: true } : { weather: settings.weather, intensity: settings.intensity, wind: settings.wind, live: false },
+        scene: live ? { weather: 'snow', intensity: 0.3, wind: 0.4, cloudCover: 0.68, live: true } : { weather: settings.weather, intensity: settings.intensity, wind: settings.wind, cloudCover: null, live: false },
         paused: settings.paused,
         onBattery: false,
         weather: settings.location

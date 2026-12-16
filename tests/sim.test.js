@@ -137,6 +137,34 @@ test('cloud layer mode only moves clouds, not weather particles', () => {
   assert.ok(engine.clouds.length > 0);
 });
 
+test('live cloud cover sets the number of clouds and skips a clear sky', () => {
+  const engine = loadEngine();
+  engine.setSettings({ clouds: true, cloudAmount: 1, cloudSpeed: 1, wind: 0, cloudCover: 0 });
+  engine.stepClouds(0.016);
+  assert.equal(engine.clouds.length, 0);
+
+  engine.setSettings({ cloudCover: 0.5 });
+  engine.stepClouds(0.016);
+  assert.equal(engine.clouds.length, 4); // 1280 px wide × 50% cover
+
+  engine.setSettings({ cloudAmount: 2 });
+  engine.stepClouds(0.016);
+  assert.equal(engine.clouds.length, 8);
+
+  engine.setSettings({ cloudCover: 1, cloudAmount: 1 });
+  engine.stepClouds(0.016);
+  assert.equal(engine.clouds.length, 8);
+
+  engine.setSettings({ cloudCover: 0.25 });
+  engine.stepClouds(0.016);
+  assert.equal(engine.clouds.length, 2);
+
+  // Manual mode keeps using cloud amount alone.
+  engine.setSettings({ cloudCover: null });
+  engine.stepClouds(0.016);
+  assert.equal(engine.clouds.length, 4);
+});
+
 test('cloud depth gives different sizes and speeds', () => {
   const engine = loadEngine();
   engine.setSettings({ clouds: true, cloudAmount: 2, cloudSpeed: 1, wind: 0 });

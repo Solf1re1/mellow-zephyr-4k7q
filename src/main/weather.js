@@ -103,6 +103,22 @@ function cloudDrift(speedKmh, fromDegrees) {
   return (Math.sin(toward) * atCloud) / CLOUD_DISTANCE_M / SCREEN_FOV;
 }
 
+// Cloud cover as a fraction of the sky (0 = clear, 1 = overcast), from the feed's percent.
+// If the feed leaves it out, fall back to a rough value for the weather code.
+const CODE_COVER = {
+  0: 0, 1: 0.15, 2: 0.45, 3: 0.95, 45: 0.9, 48: 0.9,
+  51: 0.7, 53: 0.8, 55: 0.9, 56: 0.75, 57: 0.85,
+  61: 0.8, 63: 0.9, 65: 1, 66: 0.9, 67: 1,
+  71: 0.8, 73: 0.9, 75: 1, 77: 0.85,
+  80: 0.75, 81: 0.85, 82: 1, 85: 0.8, 86: 0.9,
+  95: 0.95, 96: 1, 99: 1,
+};
+function cloudCover(code, percent) {
+  const p = percent === null || percent === undefined || percent === '' ? NaN : Number(percent);
+  if (Number.isFinite(p)) return Math.max(0, Math.min(1, p / 100));
+  return CODE_COVER[code] ?? 0.5;
+}
+
 async function getJson(url, timeoutMs = 10_000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -152,7 +168,7 @@ async function fetchWeather(location, units = 'celsius') {
   const params = new URLSearchParams({
     latitude: String(location.latitude),
     longitude: String(location.longitude),
-    current: 'temperature_2m,weather_code,precipitation,rain,showers,snowfall,wind_speed_10m,wind_direction_10m,is_day',
+    current: 'temperature_2m,weather_code,precipitation,rain,showers,snowfall,wind_speed_10m,wind_direction_10m,cloud_cover,is_day',
     hourly: 'temperature_2m,weather_code,precipitation_probability',
     forecast_hours: '12',
     timezone: 'auto',
@@ -192,6 +208,7 @@ async function fetchWeather(location, units = 'celsius') {
     code: current.weather_code,
     description: now.description,
     isDay: current.is_day === 1,
+    cloudCover: cloudCover(current.weather_code, current.cloud_cover),
     scene: { weather: now.weather, intensity: now.intensity },
     wind: {
       speed: current.wind_speed_10m,
@@ -260,4 +277,4 @@ class WeatherService extends EventEmitter {
   }
 }
 
-module.exports = { WeatherService, searchPlaces, locateByIp, fetchWeather, seasonalWeather, screenWind, cloudDrift, describe };
+module.exports = { WeatherService, searchPlaces, locateByIp, fetchWeather, seasonalWeather, screenWind, cloudDrift, cloudCover, describe };

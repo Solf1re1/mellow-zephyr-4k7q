@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { describe, seasonalWeather, screenWind, cloudDrift, fetchWeather, locateByIp, WeatherService } = require('../src/main/weather');
+const { describe, seasonalWeather, screenWind, cloudDrift, cloudCover, fetchWeather, locateByIp, WeatherService } = require('../src/main/weather');
 
 test('describe maps weather codes to scenes', () => {
   assert.deepEqual(describe(0), { description: 'Clear', weather: 'clear', intensity: 0 });
@@ -31,6 +31,15 @@ test('cloudDrift follows real wind speed and direction', () => {
   assert.ok(cloudDrift(40, 270) > cloudDrift(20, 270));
 });
 
+test('cloudCover uses the feed percent and falls back to the weather code', () => {
+  assert.equal(cloudCover(3, 75), 0.75);
+  assert.equal(cloudCover(0, 0), 0);
+  assert.equal(cloudCover(0, 140), 1);
+  assert.equal(cloudCover(0), 0);
+  assert.equal(cloudCover(3, null), 0.95);
+  assert.ok(cloudCover(2) > cloudCover(0) && cloudCover(2) < cloudCover(3));
+});
+
 test('fetchWeather parses forecast data and falls back to wttr when clear', async () => {
   const originalFetch = global.fetch;
   const calls = [];
@@ -56,6 +65,7 @@ test('fetchWeather parses forecast data and falls back to wttr when clear', asyn
           snowfall: 0,
           wind_speed_10m: 20,
           wind_direction_10m: 270,
+          cloud_cover: 80,
           is_day: 0,
         },
         hourly: {
@@ -71,6 +81,8 @@ test('fetchWeather parses forecast data and falls back to wttr when clear', asyn
     const data = await fetchWeather({ name: 'Test', latitude: 40, longitude: -79 }, 'celsius');
     assert.equal(data.scene.weather, 'snow');
     assert.equal(data.scene.intensity, 0.35);
+    assert.equal(data.cloudCover, 0.8);
+    assert.ok(calls.some((url) => url.includes('cloud_cover')));
     assert.equal(data.hourly[0].weather, 'snow');
     assert.equal(data.hourly[0].precipitationProbability, 70);
     assert.equal(data.wind.speed, 20);

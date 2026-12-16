@@ -71,6 +71,7 @@
     cloudAmount: 1,
     cloudSpeed: 1,
     cloudWind: null, // live weather: signed fraction of the screen width per second (real wind)
+    cloudCover: null, // live weather: real cloud cover 0..1 (null = use cloudAmount alone)
     cloudLayerOnly: false, // this window only draws clouds (the desktop cloud layer)
     sunMoon: true,
     plow: true,
@@ -1068,7 +1069,12 @@
       if (!this.settings.clouds) return;
       if (this.width > 0) {
         const amount = this.settings.cloudAmount ?? 1;
-        const count = Math.max(2, Math.round((this.width / 320) * amount));
+        // Live weather: the real cloud cover sets how many clouds fill the sky. Clear sky = none,
+        // overcast = a full sky. Cloud amount scales it, so ×1.0 matches the real cloud cover.
+        const cover = Number.isFinite(this.settings.cloudCover) ? clamp(this.settings.cloudCover, 0, 1) : null;
+        const count = cover === null
+          ? Math.max(2, Math.round((this.width / 320) * amount))
+          : Math.max(0, Math.round((this.width / 320) * amount * cover * 2));
         while (this.clouds.length < count) this.clouds.push(this.makeCloud(this.clouds.length));
         if (this.clouds.length > count) this.clouds.length = count;
       }
