@@ -5,3 +5,6 @@ dist/
 
 # Reference footage of another app, not part of Panefall.
 hero-3.mp4
+
+# Built Windows launcher
+/Panefall.exe

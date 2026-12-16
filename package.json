@@ -18,12 +18,17 @@
   "private": true,
   "scripts": {
     "start": "node scripts/start.js",
+    "test": "node --test tests/*.test.js",
     "build:helper": "bash scripts/build-mac-helper.sh",
+    "build:helper:win": "node scripts/build-win-helper.js",
+    "build:launcher:win": "node scripts/build-win-launcher.js",
+    "build:win": "npm run build:helper:win && npm run build:launcher:win",
     "icons": "node scripts/make-icons.js",
     "demo": "python3 -m http.server 4321 --bind 127.0.0.1",
     "site": "node scripts/build-site.js",
     "site:preview": "npm run site && python3 -m http.server 4321 --bind 127.0.0.1 --directory docs",
-    "dist:mac": "npm run build:helper && electron-builder --mac"
+    "dist:mac": "npm run build:helper && electron-builder --mac",
+    "dist:win": "npm run build:win && electron-builder --win"
   },
   "build": {
     "appId": "app.panefall.desktop",
@@ -50,6 +55,26 @@
           "to": "bin/panefall-window-tracker"
         }
       ]
+    },
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        "nsis",
+        "zip"
+      ],
+      "extraResources": [
+        {
+          "from": "build/bin/panefall-window-tracker.exe",
+          "to": "bin/panefall-window-tracker.exe"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Panefall"
     }
   },
   "devDependencies": {
