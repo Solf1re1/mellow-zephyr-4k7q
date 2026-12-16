@@ -122,9 +122,10 @@ async function main() {
 
     const initial = await control.eval('window.panefall.getState()');
     assert.equal(initial.platform, 'win32');
+    assert.equal(initial.settings.cloudsBehindIcons, true);
 
     const state = await control.eval(`(async () => {
-      await window.panefall.update({ mode: 'manual', weather: 'snow', paused: false, clouds: true, cloudAmount: 1.5, cloudSpeed: 2, lowPower: false });
+      await window.panefall.update({ mode: 'manual', weather: 'snow', paused: false, clouds: true, cloudsBehindIcons: false, cloudAmount: 1.5, cloudSpeed: 2, lowPower: false });
       await new Promise((resolve) => setTimeout(resolve, 250));
       return {
         status: document.querySelector('#status').textContent,
@@ -134,6 +135,7 @@ async function main() {
         cloudAmount: document.querySelector('output[data-for="cloudAmount"]').textContent,
         cloudSpeed: document.querySelector('output[data-for="cloudSpeed"]').textContent,
         hasLowPower: Boolean(document.querySelector('[data-setting="lowPower"]')),
+        cloudsBehindHidden: document.querySelector('#clouds-behind-row').hidden,
         diagText: document.querySelector('#diag').textContent,
         locateExists: Boolean(document.querySelector('#locate')),
       };
@@ -145,6 +147,7 @@ async function main() {
     assert.equal(state.cloudAmount, '150%');
     assert.equal(state.cloudSpeed, '×2.0');
     assert.equal(state.hasLowPower, true);
+    assert.equal(state.cloudsBehindHidden, false);
     assert.match(state.diagText, /Window tracker/);
     assert.equal(state.locateExists, true);
 

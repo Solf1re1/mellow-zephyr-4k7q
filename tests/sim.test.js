@@ -103,6 +103,40 @@ test('low power mode makes fewer particles', () => {
   assert.ok(low < normal * 0.6, `expected fewer particles in low power (${low} vs ${normal})`);
 });
 
+test('live weather moves clouds at the real wind speed', () => {
+  const engine = loadEngine();
+  engine.setSettings({ clouds: true, cloudAmount: 0.5, cloudSpeed: 1, wind: 0, cloudWind: 0.004 });
+  engine.stepClouds(0.016);
+  const c = engine.clouds[0];
+  c.x = 500;
+  engine.wind = 70; // weather wind already comes in through cloudWind; do not add it twice
+  engine.stepClouds(1);
+  const right = c.x - 500;
+  assert.ok(right > 0);
+
+  c.x = 500;
+  engine.setSettings({ cloudSpeed: 2 });
+  engine.stepClouds(1);
+  const fast = c.x - 500;
+  assert.ok(Math.abs(fast - right * 2) < 0.001);
+
+  c.x = 500;
+  engine.setSettings({ cloudWind: -0.004 });
+  engine.stepClouds(1);
+  assert.ok(c.x - 500 < 0);
+});
+
+test('cloud layer mode only moves clouds, not weather particles', () => {
+  const engine = loadEngine();
+  engine.warm = true;
+  engine.particles = [];
+  engine.spawnCarry = 0;
+  engine.setSettings({ weather: 'snow', intensity: 1, clouds: true, cloudAmount: 1, paused: false, cloudLayerOnly: true });
+  engine.step(1);
+  assert.equal(engine.particles.length, 0);
+  assert.ok(engine.clouds.length > 0);
+});
+
 test('cloud depth gives different sizes and speeds', () => {
   const engine = loadEngine();
   engine.setSettings({ clouds: true, cloudAmount: 2, cloudSpeed: 1, wind: 0 });

@@ -94,7 +94,7 @@
               <input type="range" data-setting="cloudSpeed" min="0.25" max="2.5" step="0.05" />
             </label>
           </div>
-          <p id="live-note" class="note" hidden>Intensity and wind are coming from the live weather.</p>
+          <p id="live-note" class="note" hidden>Intensity and wind are coming from the live weather. At ×1.0, cloud speed matches the real wind.</p>
         </section>
 
         <div class="columns">
@@ -115,6 +115,10 @@
             <label class="toggle">
               <span><b>Drifting clouds</b><small>Soft layered clouds drifting at different speeds across the top of your screen</small></span>
               <input type="checkbox" data-setting="clouds" />
+            </label>
+            <label class="toggle" id="clouds-behind-row">
+              <span><b>Clouds behind icons</b><small>Put drifting clouds behind desktop icons and open windows</small></span>
+              <input type="checkbox" data-setting="cloudsBehindIcons" />
             </label>
             <label class="toggle">
               <span><b>Sun &amp; moon</b><small>Glowing sun by day and lunar-phase moon with twinkling stars at night</small></span>

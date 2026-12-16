@@ -27,6 +27,13 @@ namespace Panefall.Native
             public uint dwFlags;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINT
+        {
+            public int X;
+            public int Y;
+        }
+
         private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
         private const int DWMWA_CLOAKED = 14;
         private const uint MONITOR_DEFAULTTONEAREST = 2;
@@ -92,11 +99,117 @@ namespace Panefall.Native
         [DllImport("user32.dll", SetLastError = true)]
         private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetParent(IntPtr hWnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string windowName);
+
+        private const int GWL_STYLE = -16;
         private const int GWL_EXSTYLE = -20;
+        private const int WS_CHILD = 0x40000000;
+        private const int WS_POPUP = unchecked((int)0x80000000);
         private const int WS_EX_TOOLWINDOW = 0x00000080;
         private const int WS_EX_TRANSPARENT = 0x00000020;
         private const int WS_EX_NOACTIVATE = 0x08000000;
         private const int WS_EX_APPWINDOW = 0x00040000;
+        private const uint SWP_NOACTIVATE = 0x0010;
+        private const uint SWP_SHOWWINDOW = 0x0040;
+        private const uint SMTO_ABORTIFHUNG = 0x0002;
+
+        private static readonly object OutputLock = new object();
+
+        private static void WriteLine(string text)
+        {
+            lock (OutputLock)
+            {
+                Console.WriteLine(text);
+                Console.Out.Flush();
+            }
+        }
+
+        private static IntPtr FindExistingWallpaperHost(IntPtr progman)
+        {
+            IntPtr defView = FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+            if (defView != IntPtr.Zero)
+            {
+                // Windows 11 24H2+: WorkerW is a visible child of Progman beside SHELLDLL_DefView.
+                IntPtr inner = FindWindowEx(progman, IntPtr.Zero, "WorkerW", null);
+                if (inner != IntPtr.Zero && IsWindowVisible(inner)) return inner;
+            }
+            // Windows 10 and older Windows 11: top-level WorkerW right after the icon host.
+            IntPtr classic = IntPtr.Zero;
+            EnumWindows((h, l) =>
+            {
+                if (IsWindowVisible(h) && FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
+                {
+                    classic = FindWindowEx(IntPtr.Zero, h, "WorkerW", null);
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+            return classic;
+        }
+
+        /** The window above the wallpaper and below the desktop icons (Windows 10/11, 24H2+ layout). */
+        private static IntPtr FindWallpaperHost()
+        {
+            IntPtr progman = FindWindow("Progman", null);
+            if (progman == IntPtr.Zero) return IntPtr.Zero;
+            IntPtr host = FindExistingWallpaperHost(progman);
+            if (host != IntPtr.Zero) return host;
+            // Only ask Explorer to create the wallpaper layer when it is missing; sending this
+            // message when it already exists can make the desktop repaint or hide its icons.
+            IntPtr ignored;
+            SendMessageTimeout(progman, 0x052C, new IntPtr(0xD), new IntPtr(1), SMTO_ABORTIFHUNG, 800, out ignored);
+            return FindExistingWallpaperHost(progman);
+        }
+
+        private static void AttachCloud(IntPtr hwnd, int x, int y, int w, int h)
+        {
+            bool ok = false;
+            try
+            {
+                IntPtr host = FindWallpaperHost();
+                if (host != IntPtr.Zero && hwnd != IntPtr.Zero && IsWindow(hwnd))
+                {
+                    int style = GetWindowLong(hwnd, GWL_STYLE);
+                    style = (style | WS_CHILD) & ~WS_POPUP;
+                    SetWindowLong(hwnd, GWL_STYLE, style);
+                    SetParent(hwnd, host);
+                    if (GetParent(hwnd) == host)
+                    {
+                        POINT origin = new POINT();
+                        ClientToScreen(host, ref origin);
+                        // Keep it hidden until Electron shows it, so Electron's visibility state stays in sync.
+                        ok = SetWindowPos(hwnd, IntPtr.Zero, x - origin.X, y - origin.Y, w, h, SWP_NOACTIVATE);
+                    }
+                }
+            }
+            catch
+            {
+                ok = false;
+            }
+            WriteLine(string.Format("cloud:{0}:{1}", hwnd.ToInt64(), ok ? 1 : 0));
+        }
 
         private static readonly object OverlayLock = new object();
         private static readonly HashSet<IntPtr> OverlayHwnds = new HashSet<IntPtr>();
@@ -181,8 +294,7 @@ namespace Panefall.Native
                     if (changed || now >= nextHeartbeat)
                     {
                         lastJson = json;
-                        Console.WriteLine(json);
-                        Console.Out.Flush();
+                        WriteLine(json);
                         nextHeartbeat = now.AddSeconds(1.0);
 
                         if (changed)
@@ -345,6 +457,19 @@ namespace Panefall.Native
                     if (File.Exists(path))
                     {
                         SystemParametersInfo(SPI_SETDESKWALLPAPER, 0, path, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+                    }
+                }
+                else if (line.StartsWith("cloud "))
+                {
+                    // cloud <hwnd> <x> <y> <w> <h>: put the cloud window behind desktop icons
+                    string[] p = line.Split(' ');
+                    long hVal;
+                    int x, y, w, h;
+                    if (p.Length >= 6 && long.TryParse(p[1], out hVal) &&
+                        int.TryParse(p[2], out x) && int.TryParse(p[3], out y) &&
+                        int.TryParse(p[4], out w) && int.TryParse(p[5], out h))
+                    {
+                        AttachCloud(new IntPtr(hVal), x, y, w, h);
                     }
                 }
                 else if (line.StartsWith("overlay "))

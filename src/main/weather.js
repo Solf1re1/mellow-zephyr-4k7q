@@ -91,6 +91,18 @@ function screenWind(speedKmh, fromDegrees) {
   return Math.max(-1, Math.min(1, (Math.sin(toward) * speedKmh) / 40));
 }
 
+// Real cloud drift on screen, as a signed fraction of the screen width per second (right is +).
+// The weather feed gives wind near the ground; at cloud height it is about 1.4x stronger. The
+// clouds sit about 2 km from the viewer and a desktop screen shows about 60 degrees of sky.
+const CLOUD_WIND_FACTOR = 1.4;
+const CLOUD_DISTANCE_M = 2000;
+const SCREEN_FOV = Math.PI / 3;
+function cloudDrift(speedKmh, fromDegrees) {
+  const toward = ((fromDegrees + 180) * Math.PI) / 180;
+  const atCloud = (Math.max(0, Number(speedKmh) || 0) / 3.6) * CLOUD_WIND_FACTOR;
+  return (Math.sin(toward) * atCloud) / CLOUD_DISTANCE_M / SCREEN_FOV;
+}
+
 async function getJson(url, timeoutMs = 10_000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -185,6 +197,7 @@ async function fetchWeather(location, units = 'celsius') {
       speed: current.wind_speed_10m,
       direction: current.wind_direction_10m,
       screen: screenWind(current.wind_speed_10m, current.wind_direction_10m),
+      cloud: cloudDrift(current.wind_speed_10m, current.wind_direction_10m),
     },
     hourly,
     source,
@@ -247,4 +260,4 @@ class WeatherService extends EventEmitter {
   }
 }
 
-module.exports = { WeatherService, searchPlaces, locateByIp, fetchWeather, seasonalWeather, screenWind, describe };
+module.exports = { WeatherService, searchPlaces, locateByIp, fetchWeather, seasonalWeather, screenWind, cloudDrift, describe };

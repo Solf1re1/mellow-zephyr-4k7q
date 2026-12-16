@@ -5,6 +5,7 @@ const { DEFAULTS, sanitize } = require('../src/main/settings');
 test('settings defaults include cloud controls and low power', () => {
   assert.equal(DEFAULTS.cloudAmount, 1);
   assert.equal(DEFAULTS.cloudSpeed, 1);
+  assert.equal(DEFAULTS.cloudsBehindIcons, true);
   assert.equal(DEFAULTS.lowPower, false);
 });
 

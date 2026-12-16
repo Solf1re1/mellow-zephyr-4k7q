@@ -52,6 +52,7 @@
   const GROUND_ACCUMULATION = 0.35; // the ground fills slower so the snowplow is an occasional treat
   const WINDOW_INSET = 5; // keep piles off the rounded window corners
   const MAX_WIND = 70; // px/s of steady wind at wind = ±1
+  const CLOUD_BASE_SPEED = 13; // px/s for the average cloud at cloudSpeed 1 in manual mode
   const UMBRELLA = 62; // radius of the invisible canopy over the mouse pointer, px
 
   const DEFAULTS = {
@@ -69,6 +70,8 @@
     clouds: false,
     cloudAmount: 1,
     cloudSpeed: 1,
+    cloudWind: null, // live weather: signed fraction of the screen width per second (real wind)
+    cloudLayerOnly: false, // this window only draws clouds (the desktop cloud layer)
     sunMoon: true,
     plow: true,
     lightning: true,
@@ -1026,6 +1029,11 @@
 
     step(dt) {
       if (!this.width) return;
+      if (this.settings.cloudLayerOnly) {
+        this.time += dt;
+        this.stepClouds(dt);
+        return;
+      }
       const weather = WEATHERS[this.settings.weather] || WEATHERS.clear;
       if (!this.warm) {
         this.prewarm(weather);
@@ -1065,8 +1073,16 @@
         if (this.clouds.length > count) this.clouds.length = count;
       }
       const speedMul = this.settings.cloudSpeed ?? 1;
+      // Live weather: clouds move at the real wind speed. ×1.0 = real wind, and each cloud keeps
+      // its depth spread (near clouds look faster). Manual mode keeps the old base drift + wind.
+      const realWind = Number.isFinite(this.settings.cloudWind)
+        ? this.settings.cloudWind * this.width * speedMul
+        : null;
       for (const c of this.clouds) {
-        c.x += (c.speed * speedMul + this.wind * 0.35) * dt;
+        const drift = realWind === null
+          ? c.speed * speedMul + this.wind * 0.35
+          : realWind * (c.speed / CLOUD_BASE_SPEED);
+        c.x += drift * dt;
         const margin = 220 * c.scale;
         if (c.x > this.width + margin) c.x = -margin;
         else if (c.x < -margin) c.x = this.width + margin;
@@ -1674,6 +1690,14 @@
       const d = this.dpr;
       ctx.setTransform(d, 0, 0, d, 0, 0);
       ctx.clearRect(0, 0, this.width, this.height);
+
+      if (this.settings.cloudLayerOnly) {
+        if (this.settings.clouds) {
+          if (this.settings.sunMoon) this.celestial = this.computeCelestial();
+          this.drawClouds();
+        }
+        return;
+      }
 
       if (this.settings.icicles) this.drawIcicles();
       ctx.save();
@@ -2359,23 +2383,24 @@
       return { isDay: false, alt: moon.alt, az: moon.az };
     }
 
-    drawSunMoon() {
-      const ctx = this.ctx;
-      const now = new Date();
-      const cel = this.celestialCoords(now);
-      const isDay = cel.isDay;
+    /** Where the real sun/moon is, in this display's coordinates. */
+    computeCelestial() {
+      const cel = this.celestialCoords(new Date());
       const w = this.settings.weather;
       const weatherDim = w === 'storm' ? 0.25 : w === 'rain' ? 0.45 : 1.0;
-
       // Map real azimuth (East ~90 -> South ~180 -> West ~270) across the combined desktop width
       const desk = this.desktop || { x: this.origin.x, y: this.origin.y, width: this.width, height: this.height };
       const azNorm = clamp((cel.az - 75) / 210, 0.05, 0.95);
-      const gx = desk.x + desk.width * azNorm;
-      const ox = gx - this.origin.x;
+      const ox = desk.x + desk.width * azNorm - this.origin.x;
       const oy = -80 - clamp(cel.alt, 0, 70) * 0.6;
-      const rayLen = Math.hypot(this.width, this.height) * 0.82;
       const baseAngle = Math.PI * 0.5 + (0.5 - azNorm) * 0.55;
+      return { ox, oy, isDay: cel.isDay, weatherDim, baseAngle };
+    }
 
+    drawSunMoon() {
+      const ctx = this.ctx;
+      const { ox, oy, isDay, weatherDim, baseAngle } = this.computeCelestial();
+      const rayLen = Math.hypot(this.width, this.height) * 0.82;
       this.celestial = { ox, oy, isDay, weatherDim, baseAngle };
 
       ctx.save();

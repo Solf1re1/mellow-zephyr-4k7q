@@ -55,7 +55,9 @@ let mediaPolling = false;
 let systemPaused = false;
 let trackerLastUpdate = 0;
 let lastCoverage = '';
+let cloudLayerFailed = false; // the desktop cloud layer did not attach; draw clouds in the overlay
 const overlays = new Map(); // display id -> BrowserWindow
+const cloudWindows = new Map(); // display id -> { win, attached, boundsKey }: clouds behind desktop icons
 const weather = new WeatherService();
 
 app.setName('Panefall');
@@ -236,9 +238,9 @@ function scene() {
       kind = seasonalWeather(new Date(), weatherData.location.latitude);
       intensity = 0.3;
     }
-    return { weather: kind, intensity, wind: weatherData.wind.screen, live: true };
+    return { weather: kind, intensity, wind: weatherData.wind.screen, cloudWind: weatherData.wind.cloud ?? null, live: true };
   }
-  return { weather: settings.weather, intensity: settings.intensity, wind: settings.wind, live: false };
+  return { weather: settings.weather, intensity: settings.intensity, wind: settings.wind, cloudWind: null, live: false };
 }
 
 /** What the overlays need to draw. */
@@ -262,6 +264,7 @@ function engineSettings() {
     clouds: settings.clouds,
     cloudAmount: settings.cloudAmount,
     cloudSpeed: settings.cloudSpeed,
+    cloudWind: s.cloudWind,
     sunMoon: settings.sunMoon,
     location: settings.location,
     plow: settings.plow,
@@ -357,20 +360,32 @@ function refresh() {
   // so it can still report activity and current windows.
   const hardPaused = settings.paused || (settings.pauseOnBattery && onBattery) || systemPaused;
   const displays = new Map(screen.getAllDisplays().map((d) => [d.id, d]));
-  for (const [id, win] of overlays) {
-    if (win.isDestroyed() || win.webContents.isLoading()) continue;
-    const display = displays.get(id);
-    const covered = display ? overlayCovered(display) : false;
-    const engine = { ...baseEngine, paused: baseEngine.paused || covered };
-    if (engine.paused) win.hide();
-    else if (!win.isVisible()) win.showInactive();
-    win.webContents.send('panefall:settings', engine);
-  }
-  lastCoverage = coverageKey();
   if (tracker) {
     if (hardPaused) tracker.stop();
     else tracker.start();
   }
+  syncCloudWindows(displays, hardPaused);
+  for (const [id, win] of overlays) {
+    if (win.isDestroyed() || win.webContents.isLoading()) continue;
+    const display = displays.get(id);
+    const covered = display ? overlayCovered(display) : false;
+    // When the cloud layer sits behind the desktop icons, the overlay does not draw clouds.
+    const engine = { ...baseEngine, paused: baseEngine.paused || covered, clouds: baseEngine.clouds && !cloudAttached(id) };
+    if (engine.paused) win.hide();
+    else if (!win.isVisible()) win.showInactive();
+    win.webContents.send('panefall:settings', engine);
+  }
+  for (const [id, entry] of cloudWindows) {
+    const win = entry.win;
+    if (win.isDestroyed() || win.webContents.isLoading()) continue;
+    const display = displays.get(id);
+    const covered = display ? overlayCovered(display) : false;
+    const engine = { ...baseEngine, paused: baseEngine.paused || covered, cloudLayerOnly: true };
+    if (engine.paused || !entry.attached) win.hide();
+    else if (!win.isVisible()) win.showInactive();
+    win.webContents.send('panefall:settings', engine);
+  }
+  lastCoverage = coverageKey();
   const state = fullState();
   if (control && !control.isDestroyed()) control.webContents.send('panefall:state', state);
   if (panel && !panel.isDestroyed()) panel.webContents.send('panefall:state', state);
@@ -406,6 +421,7 @@ function update(patch) {
   settingsStore.save(settings);
 
   if (settings.overFullscreen !== prev.overFullscreen) for (const win of overlays.values()) setFullscreenVisibility(win);
+  if (settings.clouds !== prev.clouds || settings.cloudsBehindIcons !== prev.cloudsBehindIcons) cloudLayerFailed = false;
   if (settings.showInDock !== prev.showInDock) applyDockVisibility();
   if (settings.shortcuts !== prev.shortcuts) registerShortcuts();
   if (prev.quickPanel && !settings.quickPanel) {
@@ -474,6 +490,7 @@ const COMMANDS = {
   },
   refreshWeather: () => weather.refresh(),
   restartTracker: () => {
+    cloudLayerFailed = false;
     if (tracker) tracker.restart();
     log.info('window tracker restarted');
     refresh();
@@ -909,10 +926,8 @@ function createOverlay(display) {
   const registerHwnd = () => {
     if (!isMac && tracker) {
       try {
-        const h = win.getNativeWindowHandle();
-        const hwndStr = h.length === 8 ? h.readBigInt64LE(0).toString() : h.readInt32LE(0).toString();
-        overlayHwnd = hwndStr;
-        tracker.registerOverlay(hwndStr);
+        overlayHwnd = nativeHandle(win);
+        tracker.registerOverlay(overlayHwnd);
       } catch {}
     }
   };
@@ -933,6 +948,97 @@ function createOverlay(display) {
     if (!engine.paused) win.showInactive();
   });
   return win;
+}
+
+function nativeHandle(win) {
+  const h = win.getNativeWindowHandle();
+  return h.length === 8 ? h.readBigInt64LE(0).toString() : h.readInt32LE(0).toString();
+}
+
+/** Windows: clouds can live in a desktop-layer window behind the icons and open windows. */
+function useDesktopClouds() {
+  return !isMac && settings.clouds && settings.cloudsBehindIcons && !cloudLayerFailed;
+}
+
+function cloudAttached(displayId) {
+  const entry = cloudWindows.get(displayId);
+  return Boolean(entry && entry.attached);
+}
+
+function cloudBoundsKey(display) {
+  const b = displayBounds(display);
+  return `${b.x},${b.y},${b.width},${b.height}`;
+}
+
+function destroyCloudWindow(displayId) {
+  const entry = cloudWindows.get(displayId);
+  if (!entry) return;
+  cloudWindows.delete(displayId);
+  if (!entry.win.isDestroyed()) entry.win.destroy();
+}
+
+/** Keeps one desktop cloud window per display, or removes them when clouds are off or paused. */
+function syncCloudWindows(displays, hardPaused) {
+  const wanted = useDesktopClouds() && !hardPaused ? displays : null;
+  for (const [id, entry] of [...cloudWindows]) {
+    const display = wanted ? wanted.get(id) : null;
+    if (!display || cloudBoundsKey(display) !== entry.boundsKey) destroyCloudWindow(id);
+  }
+  if (!wanted) return;
+  for (const display of displays.values()) {
+    if (!cloudWindows.has(display.id)) createCloudWindow(display);
+  }
+}
+
+function createCloudWindow(display) {
+  const win = new BrowserWindow({
+    ...displayBounds(display),
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    focusable: false,
+    skipTaskbar: true,
+    roundedCorners: false,
+    webPreferences: {
+      preload: PRELOAD,
+      contextIsolation: true,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  win.setIgnoreMouseEvents(true);
+  const entry = { win, attached: false, boundsKey: cloudBoundsKey(display) };
+  cloudWindows.set(display.id, entry);
+  win.on('closed', () => {
+    if (cloudWindows.get(display.id) === entry) cloudWindows.delete(display.id);
+  });
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { hash: 'clouds' });
+  logPageProblems(win, `cloud layer ${display.id}`);
+  win.webContents.on('did-finish-load', async () => {
+    if (win.isDestroyed() || !tracker) return;
+    sendDisplay(win, display);
+    let attached = false;
+    try {
+      attached = await tracker.attachCloud(nativeHandle(win), displayBounds(display));
+    } catch {}
+    if (win.isDestroyed() || cloudWindows.get(display.id) !== entry) return;
+    if (!attached) {
+      log.warn('cloud layer could not attach to the desktop; drawing clouds in the overlay instead');
+      cloudLayerFailed = true;
+      destroyCloudWindow(display.id);
+      refresh();
+      return;
+    }
+    entry.attached = true;
+    refresh();
+  });
 }
 
 function setFullscreenVisibility(win) {

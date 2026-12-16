@@ -104,7 +104,7 @@
     $('[data-setting="wind"]').disabled = followingLive;
     $('#live-note').hidden = !followingLive;
     const cloudOn = Boolean(s.clouds);
-    for (const input of $$('[data-setting="cloudAmount"], [data-setting="cloudSpeed"]')) input.disabled = !cloudOn;
+    for (const input of $$('[data-setting="cloudAmount"], [data-setting="cloudSpeed"], [data-setting="cloudsBehindIcons"]')) input.disabled = !cloudOn;
     paintSliders();
 
     const mac = state.platform === 'darwin';
@@ -124,6 +124,7 @@
     }
 
     $('#menu-bar-temp-row').hidden = !mac;
+    $('#clouds-behind-row').hidden = mac;
     $('#now-playing-row').hidden = false;
     $('#quick-panel-note').textContent = mac
       ? 'Clicking the menu-bar icon opens the side panel (off: it shows the menu)'
@@ -457,6 +458,7 @@
       clouds: true,
       cloudAmount: 1,
       cloudSpeed: 1,
+      cloudsBehindIcons: true,
       collectOnWindows: true,
       collectOnDock: true,
       plow: true,

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { describe, seasonalWeather, screenWind, fetchWeather, locateByIp, WeatherService } = require('../src/main/weather');
+const { describe, seasonalWeather, screenWind, cloudDrift, fetchWeather, locateByIp, WeatherService } = require('../src/main/weather');
 
 test('describe maps weather codes to scenes', () => {
   assert.deepEqual(describe(0), { description: 'Clear', weather: 'clear', intensity: 0 });
@@ -20,6 +20,15 @@ test('screenWind turns wind direction into a sideways push', () => {
   assert.equal(screenWind(40, 270), 1);
   assert.equal(screenWind(20, 90), -0.5);
   assert.ok(screenWind(0, 180) === 0);
+});
+
+test('cloudDrift follows real wind speed and direction', () => {
+  // 20 km/h from the west blows to the right, about 7 px/s on a 1920 px wide screen.
+  assert.ok(Math.abs(cloudDrift(20, 270) * 1920 - 7.1) < 0.2);
+  assert.ok(cloudDrift(20, 90) < -0.003 && cloudDrift(20, 90) > -0.004);
+  assert.ok(Math.abs(cloudDrift(20, 0)) < 1e-6);
+  assert.equal(cloudDrift(0, 270), 0);
+  assert.ok(cloudDrift(40, 270) > cloudDrift(20, 270));
 });
 
 test('fetchWeather parses forecast data and falls back to wttr when clear', async () => {
@@ -66,6 +75,7 @@ test('fetchWeather parses forecast data and falls back to wttr when clear', asyn
     assert.equal(data.hourly[0].precipitationProbability, 70);
     assert.equal(data.wind.speed, 20);
     assert.equal(data.wind.screen, 0.5);
+    assert.ok(Math.abs(data.wind.cloud - 0.0037) < 0.0002);
     assert.ok(calls.some((url) => url.includes('wttr.in')));
     assert.equal(data.source, 'wttr.in');
   } finally {

@@ -22,7 +22,8 @@ const DEFAULTS = Object.freeze({
   behindTaskbar: true,
   clouds: false, // soft drifting clouds across the top of the screen
   cloudAmount: 1, // 0.25..2, how many clouds drift across the sky
-  cloudSpeed: 1, // 0.25..2.5, how fast the clouds drift
+  cloudSpeed: 1, // 0.25..2.5, how fast the clouds drift (live weather: 1 = real wind)
+  cloudsBehindIcons: true, // Windows: draw clouds behind desktop icons and open windows
   sunMoon: true, // glowing sun by day and crescent/full moon + stars by night
   plow: true,
   lightning: true,
@@ -93,6 +94,7 @@ const SCHEMA = {
   clouds: bool,
   cloudAmount: range(0.25, 2),
   cloudSpeed: range(0.25, 2.5),
+  cloudsBehindIcons: bool,
   sunMoon: bool,
   plow: bool,
   lightning: bool,

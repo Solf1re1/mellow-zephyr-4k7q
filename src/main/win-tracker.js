@@ -48,6 +48,7 @@ class WinWindowTracker extends EventEmitter {
     this.crashes = [];
     this.restartTimer = null;
     this.overlays = new Set();
+    this.cloudWaiters = new Map(); // hwnd -> resolve(ok) while attaching a desktop cloud window
     this.status = { state: 'stopped', binary: helperPath(), message: '' };
   }
 
@@ -72,7 +73,34 @@ class WinWindowTracker extends EventEmitter {
       } catch {}
       this.child = null;
     }
+    this.failCloudWaiters();
     this.setStatus('stopped');
+  }
+
+  failCloudWaiters() {
+    for (const done of [...this.cloudWaiters.values()]) done(false);
+    this.cloudWaiters.clear();
+  }
+
+  /** Parents a hidden cloud window to the desktop layer behind icons. Resolves true when attached. */
+  attachCloud(hwnd, bounds) {
+    return new Promise((resolve) => {
+      const key = String(hwnd);
+      if (!this.child) return resolve(false);
+      const timer = setTimeout(() => done(false), 1500);
+      const done = (ok) => {
+        clearTimeout(timer);
+        if (this.cloudWaiters.get(key) === done) this.cloudWaiters.delete(key);
+        resolve(ok);
+      };
+      this.cloudWaiters.set(key, done);
+      try {
+        const { x, y, width, height } = bounds;
+        this.child.stdin.write(`cloud ${key} ${Math.round(x)} ${Math.round(y)} ${Math.round(width)} ${Math.round(height)}\n`);
+      } catch {
+        done(false);
+      }
+    });
   }
 
   pressMediaKey(action) {
@@ -145,6 +173,12 @@ class WinWindowTracker extends EventEmitter {
     }
 
     readline.createInterface({ input: child.stdout }).on('line', (line) => {
+      const cloud = /^cloud:(-?\d+):([01])$/.exec(line);
+      if (cloud) {
+        const done = this.cloudWaiters.get(cloud[1]);
+        if (done) done(cloud[2] === '1');
+        return;
+      }
       const report = parseTrackerLine(line);
       if (report) this.emit('update', report);
     });
@@ -155,6 +189,7 @@ class WinWindowTracker extends EventEmitter {
     });
     child.on('exit', (code, signal) => {
       if (this.child === child) this.child = null;
+      this.failCloudWaiters();
       if (!this.running) return;
       const now = Date.now();
       this.crashes = this.crashes.filter((t) => now - t < 60_000).concat(now);
