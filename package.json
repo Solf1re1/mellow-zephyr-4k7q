@@ -19,6 +19,7 @@
   "scripts": {
     "start": "node scripts/start.js",
     "test": "node --test tests/*.test.js",
+    "test:ui": "node scripts/ui-smoke.js",
     "build:helper": "bash scripts/build-mac-helper.sh",
     "build:helper:win": "node scripts/build-win-helper.js",
     "build:launcher:win": "node scripts/build-win-launcher.js",
@@ -60,7 +61,8 @@
       "icon": "assets/icon.ico",
       "target": [
         "nsis",
-        "zip"
+        "zip",
+        "portable"
       ],
       "extraResources": [
         {
@@ -69,12 +71,16 @@
         }
       ]
     },
+    "portable": {
+      "artifactName": "Panefall-${version}-portable.exe"
+    },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Panefall"
+      "shortcutName": "Panefall",
+      "include": "scripts/installer.nsh"
     }
   },
   "devDependencies": {
