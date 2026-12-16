@@ -383,7 +383,13 @@ function refresh() {
     const covered = display ? overlayCovered(display) : false;
     const engine = { ...baseEngine, paused: baseEngine.paused || covered, cloudLayerOnly: true };
     if (engine.paused || !entry.attached) win.hide();
-    else if (!win.isVisible()) win.showInactive();
+    else if (!win.isVisible()) {
+      win.showInactive();
+      // Showing the window makes Electron re-apply its saved bounds as child coordinates, which
+      // shifts the window by the desktop layer's origin (the left edge of the wallpapers).
+      // Put the child window back on its display until the next show.
+      if (display && tracker) void tracker.attachCloud(nativeHandle(win), displayBounds(display));
+    }
     win.webContents.send('panefall:settings', engine);
   }
   lastCoverage = coverageKey();
