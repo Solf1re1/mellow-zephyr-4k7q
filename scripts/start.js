@@ -70,6 +70,9 @@ let binary;
 if (process.platform === 'darwin') {
   run('/bin/bash', [path.join(__dirname, 'build-mac-helper.sh')]);
   binary = devBundle();
+} else if (process.platform === 'win32') {
+  require('./build-win-helper').buildWinHelper({ ifNeeded: true });
+  binary = require('electron');
 } else {
   binary = require('electron'); // path to the Electron binary
 }

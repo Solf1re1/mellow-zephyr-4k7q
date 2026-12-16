@@ -8,7 +8,7 @@ const { EventEmitter } = require('events');
 
 const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast';
 const GEOCODE_URL = 'https://geocoding-api.open-meteo.com/v1/search';
-const REFRESH_MS = 15 * 60 * 1000;
+const REFRESH_MS = 5 * 60 * 1000;
 
 // WMO weather interpretation codes -> [description, scene, intensity 0..1]
 const CODES = {
@@ -45,6 +45,35 @@ const CODES = {
 function describe(code) {
   const [description, weather, intensity] = CODES[code] || ['Unknown', 'clear', 0];
   return { description, weather, intensity };
+}
+
+const WTTR_STORM = new Set([200, 386, 389]);
+const WTTR_SNOW = new Set([179, 182, 185, 227, 230, 323, 326, 329, 332, 335, 338, 368, 371, 374, 377, 392, 395]);
+const WTTR_RAIN = new Set([176, 263, 266, 281, 284, 293, 296, 299, 302, 305, 308, 311, 314, 317, 320, 353, 356, 359, 362, 365]);
+
+async function checkWttrLive(location) {
+  try {
+    const url = `https://wttr.in/${location.latitude},${location.longitude}?format=j1`;
+    const data = await getJson(url, 4000);
+    const cur = data && data.current_condition && data.current_condition[0];
+    if (!cur) return null;
+    const code = Number(cur.weatherCode);
+    const precip = parseFloat(cur.precipMM) || 0;
+    const tempC = parseFloat(cur.temp_C);
+    const desc = (cur.weatherDesc && cur.weatherDesc[0] && cur.weatherDesc[0].value) || 'Precipitation';
+    // Trust the weather code first: wttr.in often reports 0.0 mm for light rain or snow.
+    if (WTTR_STORM.has(code)) return { description: desc, weather: 'storm', intensity: Math.min(0.95, 0.6 + precip * 0.1) };
+    if (WTTR_SNOW.has(code)) return { description: desc, weather: 'snow', intensity: Math.min(0.9, 0.35 + precip * 0.15) };
+    if (WTTR_RAIN.has(code)) return { description: desc, weather: 'rain', intensity: Math.min(0.95, 0.35 + precip * 0.15) };
+    // Unknown code: only treat it as precipitation when wttr reports some.
+    if (precip > 0.05) {
+      const isSnow = Number.isFinite(tempC) && tempC <= 1;
+      return { description: isSnow ? 'Light snow' : 'Light rain', weather: isSnow ? 'snow' : 'rain', intensity: Math.min(0.9, 0.3 + precip * 0.15) };
+    }
+  } catch {
+    // Best-effort secondary check; ignore network errors
+  }
+  return null;
 }
 
 /** What to show when it is dry outside: blossoms in spring, leaves in autumn (hemisphere-aware). */
@@ -94,7 +123,7 @@ async function fetchWeather(location, units = 'celsius') {
   const params = new URLSearchParams({
     latitude: String(location.latitude),
     longitude: String(location.longitude),
-    current: 'temperature_2m,weather_code,wind_speed_10m,wind_direction_10m,is_day',
+    current: 'temperature_2m,weather_code,precipitation,rain,showers,snowfall,wind_speed_10m,wind_direction_10m,is_day',
     hourly: 'temperature_2m,weather_code,precipitation_probability',
     forecast_hours: '12',
     timezone: 'auto',
@@ -103,7 +132,18 @@ async function fetchWeather(location, units = 'celsius') {
   });
   const data = await getJson(`${FORECAST_URL}?${params}`);
   const current = data.current;
-  const now = describe(current.weather_code);
+  let now = describe(current.weather_code);
+  if (now.weather === 'clear') {
+    if ((current.snowfall || 0) > 0) {
+      now = { description: 'Light snow', weather: 'snow', intensity: Math.min(0.85, 0.25 + (current.snowfall || 0) * 0.3) };
+    } else if ((current.rain || 0) > 0 || (current.showers || 0) > 0 || (current.precipitation || 0) > 0) {
+      const mm = Math.max(current.rain || 0, current.showers || 0, current.precipitation || 0);
+      now = { description: 'Light rain', weather: 'rain', intensity: Math.min(0.9, 0.25 + mm * 0.2) };
+    } else {
+      const wttr = await checkWttrLive(location);
+      if (wttr) now = wttr;
+    }
+  }
   const h = data.hourly || {};
   const hourly = (h.time || []).map((time, i) => ({
     time, // local time at the place, e.g. "2026-11-07T14:00"

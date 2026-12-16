@@ -20,13 +20,13 @@ const {
   systemPreferences,
 } = require('electron');
 const path = require('path');
+const isMac = process.platform === 'darwin';
 const uiBackground = () => (nativeTheme.shouldUseDarkColors ? '#202020' : '#f3f3f3');
 const settingsStore = require('./settings');
-const MacWindowTracker = require('./mac-tracker');
+const WindowTracker = isMac ? require('./mac-tracker') : require('./win-tracker');
 const media = require('./media');
 const { WeatherService, searchPlaces, seasonalWeather } = require('./weather');
 
-const isMac = process.platform === 'darwin';
 const ROOT = path.join(__dirname, '..', '..');
 const PRELOAD = path.join(__dirname, '..', 'preload.js');
 const CYCLE = ['snow', 'rain', 'storm', 'leaves', 'blossoms'];
@@ -91,15 +91,19 @@ function start() {
   });
   powerMonitor.on('resume', () => weather.refresh());
 
-  if (isMac) {
-    tracker = new MacWindowTracker();
-    tracker.on('update', (report) => {
-      const accessibilityChanged = !lastReport || lastReport.accessibility !== report.accessibility;
-      lastReport = report;
-      broadcast('panefall:windows', report);
-      if (accessibilityChanged) refresh();
-    });
-  }
+  tracker = new WindowTracker();
+  tracker.on('update', (report) => {
+    const accessibilityChanged = !lastReport || lastReport.accessibility !== report.accessibility;
+    lastReport = report;
+    broadcast('panefall:windows', report);
+    if (settings.pauseOnKey && report.keyActive) {
+      const wasPaused = isPaused();
+      keyPauseUntil = Date.now() + 1500;
+      scheduleAutoResume();
+      if (!wasPaused) refresh();
+    }
+    if (accessibilityChanged) refresh();
+  });
 
   weather.on('update', (data) => {
     weatherData = data;
@@ -119,13 +123,56 @@ function start() {
   refresh();
 
   const openedAtLogin = isMac && app.getLoginItemSettings().wasOpenedAtLogin;
-  if (!openedAtLogin) openControlCenter();
+  const startInTray = process.argv.includes('--tray') || process.argv.includes('--minimized');
+  if (!openedAtLogin && !startInTray) openControlCenter();
   if (process.env.PANEFALL_DEBUG_DIR) startDebugSnapshots(process.env.PANEFALL_DEBUG_DIR);
 }
 
 // ---------------------------------------------------------------- state
 
-const isPaused = () => settings.paused || (settings.pauseOnBattery && onBattery);
+let mousePauseUntil = 0;
+let keyPauseUntil = 0;
+let autoResumeTimer = null;
+let mouseActivityTimer = null;
+let lastActivityCursor = null;
+
+function scheduleAutoResume() {
+  if (autoResumeTimer) return;
+  autoResumeTimer = setInterval(() => {
+    const stillAutoPaused = (settings.pauseOnMouse && Date.now() < mousePauseUntil) ||
+      (settings.pauseOnKey && Date.now() < keyPauseUntil);
+    if (!stillAutoPaused) {
+      clearInterval(autoResumeTimer);
+      autoResumeTimer = null;
+      refresh();
+    }
+  }, 250);
+}
+
+function updateMouseActivityTracking() {
+  if (settings.pauseOnMouse && !mouseActivityTimer) {
+    lastActivityCursor = screen.getCursorScreenPoint();
+    mouseActivityTimer = setInterval(() => {
+      const p = screen.getCursorScreenPoint();
+      if (lastActivityCursor && (p.x !== lastActivityCursor.x || p.y !== lastActivityCursor.y)) {
+        lastActivityCursor = p;
+        const wasPaused = isPaused();
+        mousePauseUntil = Date.now() + 1200;
+        scheduleAutoResume();
+        if (!wasPaused) refresh();
+      }
+    }, 100);
+  } else if (!settings.pauseOnMouse && mouseActivityTimer) {
+    clearInterval(mouseActivityTimer);
+    mouseActivityTimer = null;
+    mousePauseUntil = 0;
+  }
+}
+
+const isPaused = () => settings.paused ||
+  (settings.pauseOnBattery && onBattery) ||
+  (settings.pauseOnMouse && Date.now() < mousePauseUntil) ||
+  (settings.pauseOnKey && Date.now() < keyPauseUntil);
 
 /** The weather to show right now: the live weather, or what the user picked. */
 function scene() {
@@ -150,16 +197,49 @@ function engineSettings() {
     wind: s.wind,
     size: settings.size,
     depth: settings.depth,
+    speed: settings.speed,
+    opacity: settings.opacity,
     collectOnWindows: settings.collectOnWindows,
     collectOnDock: settings.collectOnDock,
+    behindWindows: settings.behindWindows,
+    behindTaskbar: settings.behindTaskbar,
+    clouds: settings.clouds,
+    cloudAmount: settings.cloudAmount,
+    cloudSpeed: settings.cloudSpeed,
+    sunMoon: settings.sunMoon,
+    location: settings.location,
     plow: settings.plow,
     lightning: settings.lightning,
+    umbrella: settings.umbrella,
+    mouseWind: settings.mouseWind,
+    santa: settings.santa,
+    icicles: settings.icicles,
+    ornaments: settings.ornaments,
+    frost: settings.frost,
+    rainbow: settings.rainbow,
+    keepGroundSnow: settings.keepGroundSnow,
     fps: settings.fps,
   };
 }
 
+/** The exe and arguments to start Panefall at login with, or null if there is none. */
+function loginItemOptions() {
+  if (app.isPackaged) return { path: process.execPath, args: ['--tray'] };
+  const launcher = path.join(__dirname, '..', '..', 'Panefall.exe');
+  return require('fs').existsSync(launcher) ? { path: launcher, args: ['--tray'] } : null;
+}
+
 /** Everything the Control Center shows. */
 function fullState() {
+  const login = loginItemOptions();
+  let openAtLogin = false;
+  if (login) {
+    try {
+      openAtLogin = app.getLoginItemSettings(login).openAtLogin;
+    } catch {
+      openAtLogin = false;
+    }
+  }
   return {
     settings,
     scene: scene(),
@@ -168,7 +248,7 @@ function fullState() {
     weather: weatherData,
     weatherError,
     accessibility: isMac ? systemPreferences.isTrustedAccessibilityClient(false) : true,
-    openAtLogin: app.getLoginItemSettings().openAtLogin,
+    openAtLogin,
     canOpenAtLogin: app.isPackaged,
     shortcuts: shortcutStatus,
     nowPlaying: nowPlayingInfo,
@@ -199,6 +279,9 @@ function sendSound() {
 /** Pushes the current state everywhere: overlays, tracker, Control Center, menu bar. */
 function refresh() {
   const engine = engineSettings();
+  // Mouse and key pauses only hide the overlay; the window tracker must keep running
+  // so it can still report activity and current windows.
+  const hardPaused = settings.paused || (settings.pauseOnBattery && onBattery);
   for (const win of overlays.values()) {
     if (win.isDestroyed() || win.webContents.isLoading()) continue;
     if (engine.paused) win.hide();
@@ -206,7 +289,7 @@ function refresh() {
   }
   broadcast('panefall:settings', engine);
   if (tracker) {
-    if (engine.paused) tracker.stop();
+    if (hardPaused) tracker.stop();
     else tracker.start();
   }
   const state = fullState();
@@ -214,12 +297,13 @@ function refresh() {
   if (panel && !panel.isDestroyed()) panel.webContents.send('panefall:state', state);
   sendSound();
   updatePointerTracking();
+  updateMouseActivityTracking();
   updateTray();
 }
 
 /** The umbrella cursor: tell the overlays where the mouse is (about 30 times a second). */
 function updatePointerTracking() {
-  const on = settings.umbrella && !isPaused();
+  const on = (settings.umbrella || settings.mouseWind) && !isPaused();
   if (on && !pointerTimer) {
     pointerTimer = setInterval(() => {
       const p = screen.getCursorScreenPoint();
@@ -253,6 +337,8 @@ function update(patch) {
     weatherData = null;
     weatherError = null;
     weather.configure(settings.location, settings.units);
+  } else if (settings.mode === 'live' && prev.mode !== 'live' && settings.location) {
+    weather.refresh();
   }
   refresh();
 }
@@ -296,8 +382,9 @@ const COMMANDS = {
     if (action === 'show' || (current && current.kind === 'player')) {
       await media.control(action, current); // Music / Spotify directly, or jump to the browser tab
     } else if (settings.mediaKeys && tracker) {
-      // Browser music: press the Mac's own media keys, which Brave, Chrome and Safari obey.
-      if (systemPreferences.isTrustedAccessibilityClient(false)) tracker.pressMediaKey(action);
+      // Browser music: press the system media keys, which Brave, Chrome and Safari obey.
+      // The Accessibility permission check is only needed on macOS.
+      if (!isMac || systemPreferences.isTrustedAccessibilityClient(false)) tracker.pressMediaKey(action);
       else requestAccessibility();
     }
     setTimeout(pollNowPlaying, 400);
@@ -309,7 +396,9 @@ const COMMANDS = {
   refreshWeather: () => weather.refresh(),
   requestAccessibility: () => requestAccessibility(),
   openAtLogin: (on) => {
-    app.setLoginItemSettings({ openAtLogin: Boolean(on) });
+    const login = loginItemOptions();
+    if (!login) return;
+    app.setLoginItemSettings({ openAtLogin: Boolean(on), ...login });
     refresh();
   },
   openControlCenter: () => openControlCenter(),
@@ -336,7 +425,7 @@ let playTimer = null;
 function setPlayMode(on) {
   if (on === playMode) return;
   playMode = on;
-  for (const win of overlays.values()) if (!win.isDestroyed()) win.setIgnoreMouseEvents(!on);
+  for (const win of overlays.values()) if (!win.isDestroyed()) win.setIgnoreMouseEvents(!on, { forward: true });
   broadcast('panefall:play', on);
   clearTimeout(playTimer);
   if (on) {
@@ -440,12 +529,21 @@ function applyDockVisibility() {
   else app.dock.hide();
 }
 
+let isQuitting = false;
+app.on('before-quit', () => {
+  isQuitting = true;
+});
+
 function openControlCenter() {
   if (!app.isReady()) return;
   if (control && !control.isDestroyed()) {
     if (control.isMinimized()) control.restore();
     control.show();
     control.focus();
+    try {
+      control.setAlwaysOnTop(true);
+      control.setAlwaysOnTop(false);
+    } catch {}
     return;
   }
   control = new BrowserWindow({
@@ -462,7 +560,16 @@ function openControlCenter() {
     webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true },
   });
   control.loadFile(path.join(__dirname, '..', 'control', 'index.html'));
-  control.once('ready-to-show', () => control.show());
+  control.once('ready-to-show', () => {
+    control.show();
+    control.focus();
+  });
+  control.on('close', (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      control.hide();
+    }
+  });
   control.on('closed', () => {
     control = null;
   });
@@ -628,6 +735,7 @@ function createOverlay(display) {
     skipTaskbar: true,
     enableLargerThanScreen: true,
     roundedCorners: false,
+    type: isMac ? 'desktop' : 'toolbar',
     webPreferences: {
       preload: PRELOAD,
       contextIsolation: true,
@@ -636,13 +744,31 @@ function createOverlay(display) {
       autoplayPolicy: 'no-user-gesture-required', // ambient sound starts without a click
     },
   });
-  win.setIgnoreMouseEvents(true);
+  win.setIgnoreMouseEvents(true, { forward: true });
   win.setAlwaysOnTop(true, 'screen-saver');
   setFullscreenVisibility(win);
   win.setBounds(display.bounds); // cover the whole display, menu bar included
+
+  let overlayHwnd = null;
+  const registerHwnd = () => {
+    if (!isMac && tracker) {
+      try {
+        const h = win.getNativeWindowHandle();
+        const hwndStr = h.length === 8 ? h.readBigInt64LE(0).toString() : h.readInt32LE(0).toString();
+        overlayHwnd = hwndStr;
+        tracker.registerOverlay(hwndStr);
+      } catch {}
+    }
+  };
+  registerHwnd();
+  win.on('closed', () => {
+    if (!isMac && tracker && overlayHwnd) tracker.unregisterOverlay(overlayHwnd);
+  });
+
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   logPageProblems(win, `overlay ${display.id}`);
   win.webContents.on('did-finish-load', () => {
+    registerHwnd();
     sendDisplay(win, display);
     win.webContents.send('panefall:settings', engineSettings());
     if (lastReport) win.webContents.send('panefall:windows', lastReport);
@@ -653,11 +779,34 @@ function createOverlay(display) {
 }
 
 function setFullscreenVisibility(win) {
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: settings.overFullscreen, skipTransformProcessType: true });
+  if (isMac) {
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: settings.overFullscreen, skipTransformProcessType: true });
+  } else {
+    try {
+      win.setVisibleOnAllWorkspaces(true);
+    } catch {}
+  }
+}
+
+function desktopBounds() {
+  const all = screen.getAllDisplays();
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const d of all) {
+    minX = Math.min(minX, d.bounds.x);
+    minY = Math.min(minY, d.bounds.y);
+    maxX = Math.max(maxX, d.bounds.x + d.bounds.width);
+    maxY = Math.max(maxY, d.bounds.y + d.bounds.height);
+  }
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
 function sendDisplay(win, display) {
-  win.webContents.send('panefall:display', { id: display.id, bounds: display.bounds, scaleFactor: display.scaleFactor });
+  win.webContents.send('panefall:display', {
+    id: display.id,
+    bounds: display.bounds,
+    scaleFactor: display.scaleFactor,
+    desktop: desktopBounds(),
+  });
 }
 
 function broadcast(channel, payload) {
@@ -677,11 +826,25 @@ function logPageProblems(win, name) {
 let trayMenu = null;
 
 function createTray() {
-  tray = new Tray(nativeImage.createFromPath(path.join(ROOT, 'assets', 'trayTemplate.png')));
+  const iconPath = path.join(ROOT, 'assets', isMac ? 'trayTemplate.png' : 'icon.ico');
+  tray = new Tray(nativeImage.createFromPath(iconPath));
   tray.setToolTip('Panefall');
-  // Click: the Quick Panel. Right-click (or Control-click): the menu.
-  tray.on('click', () => (settings.quickPanel ? togglePanel() : tray.popUpContextMenu(trayMenu)));
-  tray.on('right-click', () => tray.popUpContextMenu(trayMenu));
+  // macOS: click toggles the Quick Panel (or opens the menu when Quick Panel is off).
+  // Windows: click opens the Control Center; right-click uses the attached context menu.
+  tray.on('click', () => {
+    if (isMac) {
+      if (settings.quickPanel) togglePanel();
+      else if (trayMenu) tray.popUpContextMenu(trayMenu);
+    } else {
+      openControlCenter();
+    }
+  });
+  tray.on('double-click', () => {
+    if (!isMac) openControlCenter();
+  });
+  tray.on('right-click', () => {
+    if (isMac && trayMenu) tray.popUpContextMenu(trayMenu);
+  });
   updateTray();
 }
 
@@ -689,7 +852,9 @@ const formatTemperature = (t) => `${Math.round(t)}°`;
 
 function updateTray() {
   if (!tray) return;
-  tray.setTitle(settings.menuBarTemperature && weatherData ? ` ${formatTemperature(weatherData.temperature)}` : '');
+  if (isMac && typeof tray.setTitle === 'function') {
+    tray.setTitle(settings.menuBarTemperature && weatherData ? ` ${formatTemperature(weatherData.temperature)}` : '');
+  }
   const accel = (key) => (settings.shortcuts ? key : undefined);
   const place = weatherData
     ? `${weatherData.location.name}: ${formatTemperature(weatherData.temperature)}, ${weatherData.description}`
@@ -726,6 +891,10 @@ function updateTray() {
       { type: 'separator' },
       { label: 'Quit Panefall', role: 'quit' },
   ]);
+
+  if (!isMac && tray) {
+    tray.setContextMenu(trayMenu);
+  }
 }
 
 // ---------------------------------------------------------------- debugging

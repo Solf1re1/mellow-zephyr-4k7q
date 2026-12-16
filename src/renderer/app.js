@@ -109,6 +109,7 @@
     bridge.onDisplay((display) => {
       displayId = display.id;
       engine.setOrigin(display.bounds.x, display.bounds.y);
+      if (display.desktop) engine.setDesktop(display.desktop);
       fit();
     });
     bridge.onSettings((settings) => {
