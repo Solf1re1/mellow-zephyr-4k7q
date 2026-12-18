@@ -40,25 +40,17 @@ test('cloudCover uses the feed percent and falls back to the weather code', () =
   assert.ok(cloudCover(2) > cloudCover(0) && cloudCover(2) < cloudCover(3));
 });
 
-test('fetchWeather parses forecast data and falls back to wttr when clear', async () => {
+test('fetchWeather parses forecast data and trusts Open-Meteo when clear', async () => {
   const originalFetch = global.fetch;
   const calls = [];
   global.fetch = async (url) => {
     calls.push(String(url));
-    if (String(url).includes('wttr.in')) {
-      return {
-        ok: true,
-        json: async () => ({
-          current_condition: [{ weatherCode: '179', precipMM: '0.0', temp_C: '-1', weatherDesc: [{ value: 'Light snow' }] }],
-        }),
-      };
-    }
     return {
       ok: true,
       json: async () => ({
         current: {
           temperature_2m: -2,
-          weather_code: 0,
+          weather_code: 1,
           precipitation: 0,
           rain: 0,
           showers: 0,
@@ -79,17 +71,36 @@ test('fetchWeather parses forecast data and falls back to wttr when clear', asyn
   };
   try {
     const data = await fetchWeather({ name: 'Test', latitude: 40, longitude: -79 }, 'celsius');
-    assert.equal(data.scene.weather, 'snow');
-    assert.equal(data.scene.intensity, 0.35);
+    assert.equal(data.scene.weather, 'clear');
+    assert.equal(data.scene.intensity, 0);
+    assert.equal(data.description, 'Mostly clear');
     assert.equal(data.cloudCover, 0.8);
     assert.ok(calls.some((url) => url.includes('cloud_cover')));
+    assert.ok(!calls.some((url) => url.includes('wttr.in')));
     assert.equal(data.hourly[0].weather, 'snow');
     assert.equal(data.hourly[0].precipitationProbability, 70);
     assert.equal(data.wind.speed, 20);
     assert.equal(data.wind.screen, 0.5);
     assert.ok(Math.abs(data.wind.cloud - 0.0037) < 0.0002);
-    assert.ok(calls.some((url) => url.includes('wttr.in')));
-    assert.equal(data.source, 'wttr.in');
+    assert.equal(data.source, 'Open-Meteo');
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('fetchWeather still shows rain or snow when Open-Meteo reports precipitation', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      current: { temperature_2m: 1, weather_code: 0, precipitation: 0.4, rain: 0.4, showers: 0, snowfall: 0, wind_speed_10m: 5, wind_direction_10m: 0, cloud_cover: 90, is_day: 1 },
+      hourly: { time: ['2026-12-16T10:00'], temperature_2m: [1], weather_code: [61], precipitation_probability: [80] },
+    }),
+  });
+  try {
+    const data = await fetchWeather({ name: 'Test', latitude: 40, longitude: -79 }, 'celsius');
+    assert.equal(data.scene.weather, 'rain');
+    assert.ok(data.scene.intensity > 0.25);
   } finally {
     global.fetch = originalFetch;
   }
@@ -136,16 +147,13 @@ test('WeatherService keeps the last forecast and recovers after an error', async
     await new Promise((r) => setTimeout(r, 20));
     assert.ok(events.some((e) => e[0] === 'error'));
     service.data = { stale: true };
-    global.fetch = async (url) => {
-      if (String(url).includes('wttr.in')) return { ok: true, json: async () => ({}) };
-      return {
-        ok: true,
-        json: async () => ({
-          current: { temperature_2m: 2, weather_code: 71, wind_speed_10m: 5, wind_direction_10m: 0, is_day: 1 },
-          hourly: { time: ['2026-12-16T10:00'], temperature_2m: [2], weather_code: [71], precipitation_probability: [80] },
-        }),
-      };
-    };
+    global.fetch = async () => ({
+      ok: true,
+      json: async () => ({
+        current: { temperature_2m: 2, weather_code: 71, wind_speed_10m: 5, wind_direction_10m: 0, is_day: 1 },
+        hourly: { time: ['2026-12-16T10:00'], temperature_2m: [2], weather_code: [71], precipitation_probability: [80] },
+      }),
+    });
     await service.refresh();
     assert.ok(events.some((e) => e[0] === 'update' && e[1].source === 'Open-Meteo'));
     service.configure(null, 'celsius');
