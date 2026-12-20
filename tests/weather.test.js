@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { describe, seasonalWeather, screenWind, cloudDrift, cloudCover, fetchWeather, locateByIp, WeatherService } = require('../src/main/weather');
+const { describe, seasonalWeather, screenWind, cloudDrift, cloudCover, skyWords, nwsSkyCoverAt, fetchWeather, locateByIp, WeatherService } = require('../src/main/weather');
 
 test('describe maps weather codes to scenes', () => {
   assert.deepEqual(describe(0), { description: 'Clear', weather: 'clear', intensity: 0 });
@@ -40,11 +40,47 @@ test('cloudCover uses the feed percent and falls back to the weather code', () =
   assert.ok(cloudCover(2) > cloudCover(0) && cloudCover(2) < cloudCover(3));
 });
 
-test('fetchWeather parses forecast data and trusts Open-Meteo when clear', async () => {
+test('skyWords and nwsSkyCoverAt read NWS sky cover', () => {
+  assert.equal(skyWords(0.05), 'Clear');
+  assert.equal(skyWords(0.3), 'Partly cloudy');
+  assert.equal(skyWords(0.6), 'Mostly cloudy');
+  assert.equal(skyWords(0.9), 'Overcast');
+  const now = Date.parse('2026-12-20T05:30:00Z');
+  const grid = {
+    properties: {
+      skyCover: {
+        values: [
+          { validTime: '2026-12-20T04:00:00+00:00/PT1H', value: 10 },
+          { validTime: '2026-12-20T05:00:00+00:00/PT1H', value: 39 },
+          { validTime: '2026-12-20T06:00:00+00:00/2026-12-20T08:00:00+00:00', value: 75 },
+        ],
+      },
+    },
+  };
+  assert.equal(nwsSkyCoverAt(grid, now), 39);
+  assert.equal(nwsSkyCoverAt(grid, Date.parse('2026-12-20T06:30:00Z')), 75);
+  assert.equal(nwsSkyCoverAt(grid, Date.parse('2026-12-20T09:00:00Z')), null);
+  assert.equal(nwsSkyCoverAt({}, now), null);
+});
+
+test('fetchWeather uses NWS sky cover for clouds and words when available', async () => {
   const originalFetch = global.fetch;
   const calls = [];
+  const hourStart = Math.floor(Date.now() / 3600000) * 3600000;
   global.fetch = async (url) => {
-    calls.push(String(url));
+    const text = String(url);
+    calls.push(text);
+    if (text.startsWith('https://api.weather.gov/points/')) {
+      return { ok: true, json: async () => ({ properties: { forecastGridData: 'https://api.weather.gov/gridpoints/TEST/1,1' } }) };
+    }
+    if (text.startsWith('https://api.weather.gov/gridpoints/')) {
+      return {
+        ok: true,
+        json: async () => ({
+          properties: { skyCover: { values: [{ validTime: `${new Date(hourStart).toISOString()}/PT1H`, value: 60 }] } },
+        }),
+      };
+    }
     return {
       ok: true,
       json: async () => ({
@@ -57,7 +93,7 @@ test('fetchWeather parses forecast data and trusts Open-Meteo when clear', async
           snowfall: 0,
           wind_speed_10m: 20,
           wind_direction_10m: 270,
-          cloud_cover: 80,
+          cloud_cover: 19,
           is_day: 0,
         },
         hourly: {
@@ -70,12 +106,13 @@ test('fetchWeather parses forecast data and trusts Open-Meteo when clear', async
     };
   };
   try {
-    const data = await fetchWeather({ name: 'Test', latitude: 40, longitude: -79 }, 'celsius');
+    const data = await fetchWeather({ name: 'Connellsville', latitude: 40.01785, longitude: -79.58948 }, 'celsius');
     assert.equal(data.scene.weather, 'clear');
     assert.equal(data.scene.intensity, 0);
-    assert.equal(data.description, 'Mostly clear');
-    assert.equal(data.cloudCover, 0.8);
+    assert.equal(data.description, 'Mostly cloudy');
+    assert.equal(data.cloudCover, 0.6); // NWS, not Open-Meteo's 19%
     assert.ok(calls.some((url) => url.includes('cloud_cover')));
+    assert.ok(calls.some((url) => url.includes('api.weather.gov/points/')));
     assert.ok(!calls.some((url) => url.includes('wttr.in')));
     assert.equal(data.hourly[0].weather, 'snow');
     assert.equal(data.hourly[0].precipitationProbability, 70);
@@ -83,6 +120,46 @@ test('fetchWeather parses forecast data and trusts Open-Meteo when clear', async
     assert.equal(data.wind.screen, 0.5);
     assert.ok(Math.abs(data.wind.cloud - 0.0037) < 0.0002);
     assert.equal(data.source, 'Open-Meteo');
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('fetchWeather falls back to Open-Meteo cloud cover outside the US or on NWS failure', async () => {
+  const originalFetch = global.fetch;
+  const calls = [];
+  global.fetch = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes('api.weather.gov')) throw new Error('NWS is down');
+    return {
+      ok: true,
+      json: async () => ({
+        current: {
+          temperature_2m: 10,
+          weather_code: 0,
+          precipitation: 0,
+          rain: 0,
+          showers: 0,
+          snowfall: 0,
+          wind_speed_10m: 5,
+          wind_direction_10m: 0,
+          cloud_cover: 30,
+          is_day: 1,
+        },
+        hourly: { time: [], temperature_2m: [], weather_code: [], precipitation_probability: [] },
+      }),
+    };
+  };
+  try {
+    const data = await fetchWeather({ name: 'Test', latitude: 40, longitude: -79 }, 'celsius');
+    assert.equal(data.cloudCover, 0.3);
+    assert.equal(data.description, 'Partly cloudy');
+    assert.ok(calls.some((url) => url.includes('api.weather.gov')));
+
+    calls.length = 0;
+    const paris = await fetchWeather({ name: 'Paris', latitude: 48.85, longitude: 2.35 }, 'celsius');
+    assert.equal(paris.cloudCover, 0.3);
+    assert.ok(!calls.some((url) => url.includes('api.weather.gov')));
   } finally {
     global.fetch = originalFetch;
   }

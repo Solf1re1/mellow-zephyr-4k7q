@@ -1098,7 +1098,7 @@
     makeCloud(index) {
       const depth = Math.random(); // far clouds are small and slow, near clouds are large and fast
       return {
-        x: rand(-120, this.width + 120),
+        x: rand(0, this.width), // start on screen so every cloud in the count is seen
         y: rand(6, Math.min(130, this.height * 0.18)),
         scale: 0.58 + depth * 0.72,
         speed: (4 + depth * 18) * rand(0.9, 1.1),

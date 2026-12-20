@@ -2,12 +2,18 @@
 // key, no account. Turns the conditions at a place into a Panefall scene: which weather,
 // how heavy, and which way the wind pushes it across the screen.
 //
+// Cloud cover for places in the United States comes from the National Weather Service
+// (https://api.weather.gov), which follows local conditions better than Open-Meteo's global
+// model. Open-Meteo's cloud cover is the fallback.
+//
 // The only data that leaves the computer is the latitude/longitude of the place the user
 // picked (and the text they type into the place search).
 const { EventEmitter } = require('events');
 
 const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast';
 const GEOCODE_URL = 'https://geocoding-api.open-meteo.com/v1/search';
+const NWS_POINTS_URL = 'https://api.weather.gov/points';
+const NWS_HEADERS = { Accept: 'application/geo+json', 'User-Agent': 'Panefall/0.1 (desktop weather overlay)' };
 const REFRESH_MS = 5 * 60 * 1000;
 
 // WMO weather interpretation codes -> [description, scene, intensity 0..1]
@@ -90,11 +96,65 @@ function cloudCover(code, percent) {
   return CODE_COVER[code] ?? 0.5;
 }
 
-async function getJson(url, timeoutMs = 10_000) {
+// Simple words for a dry sky, from how much of it the clouds cover.
+function skyWords(cover) {
+  if (cover < 0.15) return 'Clear';
+  if (cover < 0.45) return 'Partly cloudy';
+  if (cover < 0.8) return 'Mostly cloudy';
+  return 'Overcast';
+}
+
+// How long an ISO 8601 duration lasts, e.g. PT1H, PT3H, P1DT12H.
+function durationMs(text) {
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(String(text || ''));
+  if (!m) return NaN;
+  return ((((+m[1] || 0) * 24 + (+m[2] || 0)) * 60 + (+m[3] || 0)) * 60 + (+m[4] || 0)) * 1000;
+}
+
+// The sky cover (percent) that the NWS grid has for right now, or null.
+function nwsSkyCoverAt(grid, nowMs = Date.now()) {
+  const values = grid && grid.properties && grid.properties.skyCover && grid.properties.skyCover.values;
+  if (!Array.isArray(values)) return null;
+  for (const v of values) {
+    const [startText, endText] = String(v.validTime || '').split('/');
+    const start = Date.parse(startText);
+    const value = Number(v.value);
+    if (!Number.isFinite(start) || !Number.isFinite(value)) continue;
+    const end = /^P/i.test(endText || '') ? start + durationMs(endText) : Date.parse(endText);
+    if (!Number.isFinite(end)) continue;
+    if (nowMs >= start && nowMs < end) return value;
+  }
+  return null;
+}
+
+const nwsGridCache = new Map(); // "lat,lon" -> gridpoint data URL
+
+// Real cloud cover for a place in the United States, from the National Weather Service.
+// Returns a percent (0..100), or null when the place is outside the US or the service fails.
+async function fetchNwsSkyCover(location) {
+  const latitude = Number(location && location.latitude);
+  const longitude = Number(location && location.longitude);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+  if (latitude < 15 || latitude > 75 || longitude < -180 || longitude > -60) return null;
+  const key = `${latitude.toFixed(3)},${longitude.toFixed(3)}`;
+  let gridUrl = nwsGridCache.get(key);
+  if (!gridUrl) {
+    const points = await getJson(`${NWS_POINTS_URL}/${latitude.toFixed(4)},${longitude.toFixed(4)}`, 8000, NWS_HEADERS);
+    gridUrl = points && points.properties && points.properties.forecastGridData;
+    if (!gridUrl) return null;
+    if (nwsGridCache.size >= 20) nwsGridCache.clear();
+    nwsGridCache.set(key, gridUrl);
+  }
+  const grid = await getJson(gridUrl, 8000, NWS_HEADERS);
+  const value = nwsSkyCoverAt(grid);
+  return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : null;
+}
+
+async function getJson(url, timeoutMs = 10_000, headers = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
+    const res = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json', ...headers } });
     if (!res.ok) throw new Error(`Weather service answered HTTP ${res.status}`);
     return await res.json();
   } catch (err) {
@@ -146,8 +206,15 @@ async function fetchWeather(location, units = 'celsius') {
     temperature_unit: units,
     wind_speed_unit: 'kmh',
   });
-  const data = await getJson(`${FORECAST_URL}?${params}`);
+  const [data, nwsPercent] = await Promise.all([
+    getJson(`${FORECAST_URL}?${params}`),
+    fetchNwsSkyCover(location).catch(() => null),
+  ]);
   const current = data.current;
+  // NWS sky cover follows local conditions better than Open-Meteo's global model, so use it
+  // when it is there. Open-Meteo's cloud cover is the fallback.
+  const coverPercent = Number.isFinite(nwsPercent) ? nwsPercent : current.cloud_cover;
+  const cover = cloudCover(current.weather_code, coverPercent);
   let now = describe(current.weather_code);
   if (now.weather === 'clear') {
     if ((current.snowfall || 0) > 0) {
@@ -155,6 +222,9 @@ async function fetchWeather(location, units = 'celsius') {
     } else if ((current.rain || 0) > 0 || (current.showers || 0) > 0 || (current.precipitation || 0) > 0) {
       const mm = Math.max(current.rain || 0, current.showers || 0, current.precipitation || 0);
       now = { description: 'Light rain', weather: 'rain', intensity: Math.min(0.9, 0.25 + mm * 0.2) };
+    } else if (current.weather_code <= 2) {
+      // Dry sky: the words follow the cloud cover, so "Clear" never shows with clouds out.
+      now = { ...now, description: skyWords(cover) };
     }
   }
   const h = data.hourly || {};
@@ -172,7 +242,7 @@ async function fetchWeather(location, units = 'celsius') {
     code: current.weather_code,
     description: now.description,
     isDay: current.is_day === 1,
-    cloudCover: cloudCover(current.weather_code, current.cloud_cover),
+    cloudCover: cover,
     scene: { weather: now.weather, intensity: now.intensity },
     wind: {
       speed: current.wind_speed_10m,
@@ -241,4 +311,4 @@ class WeatherService extends EventEmitter {
   }
 }
 
-module.exports = { WeatherService, searchPlaces, locateByIp, fetchWeather, seasonalWeather, screenWind, cloudDrift, cloudCover, describe };
+module.exports = { WeatherService, searchPlaces, locateByIp, fetchWeather, seasonalWeather, screenWind, cloudDrift, cloudCover, skyWords, nwsSkyCoverAt, describe };
