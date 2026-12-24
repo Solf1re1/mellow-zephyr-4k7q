@@ -1,7 +1,7 @@
 {
   "name": "panefall",
   "productName": "Panefall",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Real weather for your desktop. Snow piles up on your windows, rain beads on the glass, leaves settle on the ledges, and it all falls off when you drag them.",
   "keywords": [
     "weather",
@@ -38,6 +38,13 @@
     "directories": {
       "output": "dist"
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Solf1re1",
+        "repo": "mellow-zephyr-4k7q"
+      }
+    ],
     "files": [
       "src/**/*",
       "assets/**/*",
@@ -59,6 +66,7 @@
     },
     "win": {
       "icon": "assets/icon.ico",
+      "verifyUpdateCodeSignature": false,
       "target": [
         "nsis",
         "zip",
@@ -86,5 +94,8 @@
   "devDependencies": {
     "electron": "^45.2.3",
     "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

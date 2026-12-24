@@ -1,5 +1,7 @@
-# Builds the macOS app. Pushing a tag like v0.2.0 publishes a GitHub Release with the
-# .dmg and .zip attached; running it by hand just uploads the build as an artifact.
+# Builds the macOS and Windows apps. Pushing a tag like v0.2.1 publishes a GitHub Release
+# with the installers and the update files (latest.yml, latest-mac.yml, blockmaps) attached,
+# which the installed app uses to update itself. Running it by hand just keeps the builds
+# as workflow artifacts.
 name: Release
 
 on:
@@ -31,6 +33,7 @@ jobs:
           files: |
             dist/*.dmg
             dist/*.zip
+            dist/latest-mac.yml
           generate_release_notes: true
       - name: Keep the build
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -38,3 +41,32 @@ jobs:
         with:
           name: Panefall-macOS
           path: dist/*.dmg
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the app
+        run: npm run dist:win -- --publish never
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.exe
+            dist/*.blockmap
+            dist/latest.yml
+          generate_release_notes: true
+      - name: Keep the build
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Panefall-Windows
+          path: |
+            dist/*.exe
+            dist/latest.yml

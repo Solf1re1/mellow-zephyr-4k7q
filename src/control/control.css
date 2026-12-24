@@ -871,6 +871,17 @@ kbd {
   opacity: 1;
 }
 
+.update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.update-row .note {
+  margin: 0;
+}
+
 .footer {
   display: flex;
   align-items: center;

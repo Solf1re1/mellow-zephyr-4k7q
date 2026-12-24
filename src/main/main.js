@@ -27,6 +27,7 @@ const WindowTracker = isMac ? require('./mac-tracker') : require('./win-tracker'
 const media = require('./media');
 const log = require('./log');
 const { WeatherService, searchPlaces, locateByIp, seasonalWeather } = require('./weather');
+const { createUpdater } = require('./updater');
 
 const ROOT = path.join(__dirname, '..', '..');
 const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_DIR);
@@ -56,6 +57,7 @@ let systemPaused = false;
 let trackerLastUpdate = 0;
 let lastCoverage = '';
 let cloudLayerFailed = false; // the desktop cloud layer did not attach; draw clouds in the overlay
+let updater = null; // GitHub Releases feed for installed builds
 const overlays = new Map(); // display id -> BrowserWindow
 const cloudWindows = new Map(); // display id -> { win, attached, boundsKey }: clouds behind desktop icons
 const weather = new WeatherService();
@@ -75,6 +77,7 @@ if (!app.requestSingleInstanceLock()) {
     if (tracker) tracker.stop();
     weather.stop();
     media.stop();
+    if (updater) updater.stop();
   });
 }
 
@@ -165,12 +168,54 @@ function start() {
 
   registerIpc();
   registerShortcuts();
+  startUpdater();
   refresh();
 
   const openedAtLogin = isMac && app.getLoginItemSettings().wasOpenedAtLogin;
   const startInTray = process.argv.includes('--tray') || process.argv.includes('--minimized');
   if (!openedAtLogin && !startInTray) openControlCenter();
   if (process.env.PANEFALL_DEBUG_DIR) startDebugSnapshots(process.env.PANEFALL_DEBUG_DIR);
+}
+
+/** GitHub Releases feed for installed builds. Portable copies and source runs cannot update. */
+function startUpdater() {
+  const supported = app.isPackaged && !isPortable;
+  let autoUpdater = null;
+  if (supported) {
+    try {
+      ({ autoUpdater } = require('electron-updater'));
+      autoUpdater.logger = {
+        info: (m) => log.info(`update: ${m}`),
+        warn: (m) => log.warn(`update: ${m}`),
+        error: (m) => log.error(`update: ${m}`),
+        debug: () => {},
+      };
+    } catch (err) {
+      log.warn(`updater unavailable: ${err.message}`);
+      autoUpdater = null;
+    }
+  }
+  updater = createUpdater({
+    updater: autoUpdater,
+    currentVersion: app.getVersion(),
+    notify: (info) => {
+      if (!Notification.isSupported()) return;
+      new Notification({
+        title: 'Panefall update ready',
+        body: `Version ${info.version} is ready. Restart Panefall to install it.`,
+      }).show();
+    },
+    onChange: () => sendState(),
+    log,
+  });
+  updater.start();
+}
+
+/** Sends the state to the windows that show it, without redrawing the overlays. */
+function sendState() {
+  const state = fullState();
+  if (control && !control.isDestroyed()) control.webContents.send('panefall:state', state);
+  if (panel && !panel.isDestroyed()) panel.webContents.send('panefall:state', state);
 }
 
 // ---------------------------------------------------------------- state
@@ -319,6 +364,7 @@ function fullState() {
     platform: process.platform,
     version: app.getVersion(),
     reducedMotion: prefersReducedMotion(),
+    update: updater ? updater.state() : { supported: false, status: 'unsupported', currentVersion: app.getVersion() },
     diagnostics: {
       portable: isPortable,
       logFile: log.file(),
@@ -393,9 +439,7 @@ function refresh() {
     win.webContents.send('panefall:settings', engine);
   }
   lastCoverage = coverageKey();
-  const state = fullState();
-  if (control && !control.isDestroyed()) control.webContents.send('panefall:state', state);
-  if (panel && !panel.isDestroyed()) panel.webContents.send('panefall:state', state);
+  sendState();
   sendSound();
   updatePointerTracking();
   updateMouseActivityTracking();
@@ -521,6 +565,12 @@ const COMMANDS = {
     shell.openPath(path.dirname(file));
   },
   requestAccessibility: () => requestAccessibility(),
+  checkUpdate: () => {
+    if (updater) updater.check();
+  },
+  installUpdate: () => {
+    if (updater) updater.install();
+  },
   openAtLogin: (on) => {
     const login = loginItemOptions();
     if (!login) return;
@@ -1159,6 +1209,12 @@ function updateTray() {
       { label: settings.paused ? 'Resume' : 'Pause', accelerator: accel('Control+Alt+W'), click: COMMANDS.togglePause },
       { label: 'Sweep Everything Away', accelerator: accel('Control+Alt+K'), click: COMMANDS.sweep },
       { label: 'Send the Snowplow', accelerator: accel('Control+Alt+P'), click: COMMANDS.plow },
+      { type: 'separator' },
+      {
+        label: 'Check for Updates…',
+        enabled: Boolean(updater && updater.state().supported),
+        click: COMMANDS.checkUpdate,
+      },
       { type: 'separator' },
       { label: 'Quit Panefall', role: 'quit' },
   ]);

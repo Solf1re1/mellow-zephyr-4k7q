@@ -146,6 +146,7 @@
 
     renderWeather();
     renderDiagnostics();
+    renderUpdate();
     renderShortcuts();
     $('#version').textContent = state.version ? `v${state.version}` : '';
   }
@@ -183,6 +184,46 @@
       const row = el('div', 'diag-row');
       row.append(el('span', 'diag-label', label), el('span', '', value));
       box.append(row);
+    }
+  }
+
+  function updateText(u) {
+    if (!u || !u.supported) return 'Updates are off in this copy. Install the app to get updates.';
+    switch (u.status) {
+      case 'checking':
+        return 'Checking for updates…';
+      case 'downloading':
+        return u.version ? `Downloading version ${u.version}… ${u.percent || 0}%` : 'Downloading update…';
+      case 'ready':
+        return `Version ${u.version} is ready. Restart to install it.`;
+      case 'current':
+        return 'You have the latest version.';
+      case 'error':
+        return `Update check failed: ${u.error || 'unknown error'}`;
+      default:
+        return 'Updates come from GitHub.';
+    }
+  }
+
+  function renderUpdate() {
+    const u = state.update || {};
+    const label = $('#update-status');
+    const button = $('#update-action');
+    if (label) label.textContent = updateText(u);
+    if (!button) return;
+    button.hidden = !u.supported;
+    if (u.status === 'ready') {
+      button.textContent = 'Restart and update';
+      button.disabled = false;
+      button.dataset.action = 'installUpdate';
+    } else if (u.status === 'checking' || u.status === 'downloading') {
+      button.textContent = u.status === 'checking' ? 'Checking…' : 'Downloading…';
+      button.disabled = true;
+      button.dataset.action = 'checkUpdate';
+    } else {
+      button.textContent = 'Check for updates';
+      button.disabled = false;
+      button.dataset.action = 'checkUpdate';
     }
   }
 
@@ -311,6 +352,7 @@
   $('#snowman').addEventListener('click', () => api.command('snowman'));
   $('#plow').addEventListener('click', () => api.command('plow'));
   $('#openLog').addEventListener('click', () => api.command('openLogFolder'));
+  $('#update-action').addEventListener('click', (event) => api.command(event.currentTarget.dataset.action || 'checkUpdate'));
   $('#restartTracker').addEventListener('click', () => api.command('restartTracker'));
   $('#resetSettings').addEventListener('click', () => {
     if (confirm('Reset all Panefall settings to their defaults?')) api.command('resetSettings');
@@ -529,6 +571,7 @@
         openAtLogin: true,
         canOpenAtLogin: true,
         reducedMotion: false,
+        update: { supported: false, status: 'unsupported', currentVersion: '0.2.0' },
         diagnostics: {
           portable: false,
           logFile: 'logs/panefall.log',
@@ -537,7 +580,7 @@
         },
         shortcuts: shortcuts.map((s) => ({ ...s, enabled: settings.shortcuts, registered: settings.shortcuts })),
         platform: 'darwin',
-        version: '0.1.0',
+        version: '0.2.0',
       };
     };
 
