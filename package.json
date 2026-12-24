@@ -83,6 +83,7 @@
       "artifactName": "Panefall-${version}-portable.exe"
     },
     "nsis": {
+      "artifactName": "Panefall-Setup-${version}.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
