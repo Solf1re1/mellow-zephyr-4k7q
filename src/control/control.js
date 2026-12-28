@@ -502,6 +502,7 @@
       cloudSpeed: 1,
       cloudsBehindIcons: true,
       collectOnWindows: true,
+      rainOnGlass: false,
       collectOnDock: true,
       plow: true,
       lightning: true,

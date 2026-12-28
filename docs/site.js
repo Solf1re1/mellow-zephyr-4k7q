@@ -40,6 +40,7 @@
     depth: 0.55,
     lightning: !reduceMotion,
     collectOnDock: false,
+    rainOnGlass: true,
   });
   scenes.push({ engine: heroEngine, el: hero, visible: true });
 

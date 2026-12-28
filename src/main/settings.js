@@ -17,6 +17,7 @@ const DEFAULTS = Object.freeze({
   speed: 1, // 0.3..2.5, fall speed multiplier
   opacity: 1, // 0.15..1, overall transparency
   collectOnWindows: true,
+  rainOnGlass: false, // raindrops bead up on app windows and trickle down
   collectOnDock: true, // needs the Accessibility permission on macOS
   behindWindows: false,
   behindTaskbar: true,
@@ -88,6 +89,7 @@ const SCHEMA = {
   speed: range(0.3, 2.5),
   opacity: range(0.15, 1),
   collectOnWindows: bool,
+  rainOnGlass: bool,
   collectOnDock: bool,
   behindWindows: bool,
   behindTaskbar: bool,

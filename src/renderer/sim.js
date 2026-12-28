@@ -18,6 +18,7 @@
   const GRAVITY = 980; // px/s², for clumps, splashes and drops running off the glass
   const MAX_PARTICLES = 5000;
   const MAX_BEADS = 360;
+  const CRYSTALS = 6; // snowflake crystal shapes
   const LOW_POWER_RATE = 0.4; // share of particles spawned in low power mode
   const TAU = Math.PI * 2;
 
@@ -64,6 +65,7 @@
     speed: 1,
     opacity: 1,
     collectOnWindows: true,
+    rainOnGlass: false, // raindrops bead up on app windows and trickle down
     collectOnDock: true,
     behindWindows: false,
     behindTaskbar: true,
@@ -149,6 +151,155 @@
     g.fillStyle = grad;
     g.fillRect(0, 0, size, size);
     return canvas;
+  }
+
+  // Six-armed snowflake crystals: a few shapes, drawn with a soft cool glow so they show
+  // up against dark and light desktops alike.
+  function makeFlakeCrystals() {
+    const size = 64;
+    const C = size / 2;
+    const R = 27;
+    const STEP = TAU / 6;
+    const sprites = [];
+
+    const setup = (g, width) => {
+      g.lineCap = 'round';
+      g.lineJoin = 'round';
+      g.lineWidth = width;
+      g.strokeStyle = 'rgba(255, 255, 255, 0.97)';
+      g.shadowColor = 'rgba(196, 222, 255, 0.9)';
+      g.shadowBlur = 2.2;
+    };
+    const branch = (g, at, len, direction) => {
+      g.moveTo(at, 0);
+      g.lineTo(at + len * 0.5, direction * len * 0.866);
+    };
+    const hexagon = (g, r, filled) => {
+      g.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = k * STEP;
+        if (k === 0) g.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else g.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      g.closePath();
+      if (filled) g.fill();
+      else g.stroke();
+    };
+    const arms = (g, drawArm) => {
+      for (let k = 0; k < 6; k++) {
+        g.save();
+        g.translate(C, C);
+        g.rotate(k * STEP);
+        g.beginPath();
+        drawArm(g);
+        g.stroke();
+        g.restore();
+      }
+    };
+
+    // 1. Classic dendrite: two pairs of V branches on every arm.
+    let canvas = makeCanvas(size);
+    let g = canvas.getContext('2d');
+    setup(g, 2.4);
+    arms(g, (c) => {
+      c.moveTo(5, 0);
+      c.lineTo(R, 0);
+      branch(c, R * 0.42, R * 0.24, 1);
+      branch(c, R * 0.42, R * 0.24, -1);
+      branch(c, R * 0.68, R * 0.2, 1);
+      branch(c, R * 0.68, R * 0.2, -1);
+      branch(c, R * 0.86, R * 0.1, 1);
+      branch(c, R * 0.86, R * 0.1, -1);
+    });
+    sprites.push(canvas);
+
+    // 2. Plate crystal: a small hexagon with straight arms and short tips.
+    canvas = makeCanvas(size);
+    g = canvas.getContext('2d');
+    setup(g, 2.4);
+    g.save();
+    g.translate(C, C);
+    hexagon(g, R * 0.36, false);
+    g.restore();
+    arms(g, (c) => {
+      c.moveTo(R * 0.36, 0);
+      c.lineTo(R, 0);
+      branch(c, R * 0.72, R * 0.2, 1);
+      branch(c, R * 0.72, R * 0.2, -1);
+    });
+    sprites.push(canvas);
+
+    // 3. Bold star: thick arms with one wide pair of branches.
+    canvas = makeCanvas(size);
+    g = canvas.getContext('2d');
+    setup(g, 3);
+    arms(g, (c) => {
+      c.moveTo(4, 0);
+      c.lineTo(R, 0);
+      branch(c, R * 0.56, R * 0.32, 1);
+      branch(c, R * 0.56, R * 0.32, -1);
+    });
+    sprites.push(canvas);
+
+    // 4. Fern: three stepped pairs of branches.
+    canvas = makeCanvas(size);
+    g = canvas.getContext('2d');
+    setup(g, 2.2);
+    arms(g, (c) => {
+      c.moveTo(5, 0);
+      c.lineTo(R, 0);
+      branch(c, R * 0.3, R * 0.16, 1);
+      branch(c, R * 0.3, R * 0.16, -1);
+      branch(c, R * 0.5, R * 0.22, 1);
+      branch(c, R * 0.5, R * 0.22, -1);
+      branch(c, R * 0.7, R * 0.2, 1);
+      branch(c, R * 0.7, R * 0.2, -1);
+      branch(c, R * 0.86, R * 0.12, 1);
+      branch(c, R * 0.86, R * 0.12, -1);
+    });
+    sprites.push(canvas);
+
+    // 5. Slender crystal: single pair of branches and a small centre ring.
+    canvas = makeCanvas(size);
+    g = canvas.getContext('2d');
+    setup(g, 2.4);
+    arms(g, (c) => {
+      c.moveTo(R * 0.2, 0);
+      c.lineTo(R, 0);
+      branch(c, R * 0.62, R * 0.28, 1);
+      branch(c, R * 0.62, R * 0.28, -1);
+      branch(c, R * 0.82, R * 0.14, 1);
+      branch(c, R * 0.82, R * 0.14, -1);
+    });
+    g.save();
+    g.translate(C, C);
+    hexagon(g, R * 0.2, false);
+    g.restore();
+    sprites.push(canvas);
+
+    // 6. Stellar plate: a wide hexagon with short arms peeking out.
+    canvas = makeCanvas(size);
+    g = canvas.getContext('2d');
+    setup(g, 2.2);
+    g.save();
+    g.translate(C, C);
+    hexagon(g, R * 0.55, false);
+    g.restore();
+    arms(g, (c) => {
+      c.moveTo(R * 0.55, 0);
+      c.lineTo(R, 0);
+      branch(c, R * 0.82, R * 0.14, 1);
+      branch(c, R * 0.82, R * 0.14, -1);
+    });
+    g.save();
+    g.fillStyle = 'rgba(255, 255, 255, 0.97)';
+    g.beginPath();
+    g.arc(C, C, 2.4, 0, TAU);
+    g.fill();
+    g.restore();
+    sprites.push(canvas);
+
+    return sprites;
   }
 
   function makeIcicleSprite() {
@@ -335,6 +486,7 @@
       this.gustDir = 1;
       this.onEvent = null; // (name, data) => void: 'thunder', 'splat', 'snowman', 'topple', 'gust'
       this.flakeSprite = makeFlakeSprite();
+      this.flakeCrystals = makeFlakeCrystals();
       this.icicleSprite = makeIcicleSprite();
       this.cloudGlowDay = makeGlowSprite('255, 236, 175');
       this.cloudGlowNight = makeGlowSprite('195, 222, 255');
@@ -650,6 +802,15 @@
         for (const s of [...this.surfaces.values()]) if (s.kind === 'window') this.removeSurface(s);
         this.dormant.clear();
       }
+      if (prev.rainOnGlass && !merged.rainOnGlass) {
+        for (const b of this.beads) {
+          if (b.splat || b.key === 'wdesk') continue; // wallpaper drops stay
+          const rect = this.rectByKey.get(b.key);
+          b.dead = true;
+          if (rect) this.dropFromGlass(rect, b);
+        }
+        this.beads = this.beads.filter((b) => !b.dead);
+      }
       if (prev.collectOnDock && !merged.collectOnDock) {
         for (const s of [...this.surfaces.values()]) if (s.kind === 'dock') this.removeSurface(s);
       }
@@ -772,6 +933,8 @@
       // Raindrops on glass belong to a window: they fall off when it moves or disappears.
       const rectByKey = new Map();
       for (const r of wins) rectByKey.set('w' + r.id, r);
+      // The desktop itself can hold raindrops, so rain lands on the wallpaper too.
+      rectByKey.set('wdesk', { id: 'desk', x: 0, y: 0, w: this.width, h: this.height });
       this.releaseBeads(rectByKey);
       this.rectByKey = rectByKey;
       this.winRects = wins;
@@ -896,6 +1059,13 @@
       return null;
     }
 
+    /** True when (x, y) is open desktop wallpaper: not over a window or taskbar. */
+    onWallpaper(x, y) {
+      if (this.glassAt(x, y) !== null) return false;
+      for (const f of this.fixedRects) if (inside(f, x, y)) return false;
+      return true;
+    }
+
     // ------------------------------------------------------------ spawning
 
     spawn(y) {
@@ -917,6 +1087,7 @@
     spawnFlake(y) {
       if (this.particles.length >= MAX_PARTICLES) return;
       // Many small, slow, faint flakes far away; fewer big, fast, bright ones up close.
+      // An extra size roll spreads the flakes from tiny specks to a few big, soft ones.
       const depth = Math.pow(Math.random(), 1.6);
       const ornamentRoll = this.settings.ornaments ? Math.random() : 1;
       const ornament = ornamentRoll < 0.12 ? 'star' : ornamentRoll < 0.22 ? 'bauble' : null;
@@ -929,13 +1100,14 @@
         py: 0,
         vx: this.wind * 0.5,
         vy: 22 + depth * 48 + rand(-4, 4),
-        r: (0.7 + depth * 2.4) * this.settings.size,
+        r: (0.55 + depth * 1.2 + Math.pow(Math.random(), 1.8) * 2.4) * this.settings.size,
         depth,
         alpha: 0.35 + depth * 0.6,
         phase: rand(0, TAU),
         swayF: rand(0.6, 1.6),
         swayA: rand(6, 18) * (0.4 + depth),
         hue: Math.floor(Math.random() * 360),
+        crystal: Math.floor(Math.random() * CRYSTALS),
         ornament,
         ornamentColor: ornament ? pick(ORNAMENT_COLORS) : null,
         skip: null,
@@ -959,7 +1131,9 @@
         term: vy,
         depth,
         // A few drops hit the glass of a window on their way down.
-        glassY: this.settings.collectOnWindows && Math.random() < 0.09 ? rand(30, this.height) : Infinity,
+        glassY: this.settings.collectOnWindows && this.settings.rainOnGlass && Math.random() < 0.09 ? rand(30, this.height) : Infinity,
+        // Some drops land on the open desktop wallpaper and bead up there.
+        deskY: Math.random() < 0.08 ? rand(30, this.height) : Infinity,
         skip: null,
       });
     }
@@ -1174,6 +1348,16 @@
             const glass = this.glassAt(p.x, p.y);
             if (glass) {
               this.addBead(glass, p.x, p.y, rand(1.2, 3.0) * Math.sqrt(this.settings.size));
+              removeAt(ps, i);
+              continue;
+            }
+          }
+          if (p.y >= p.deskY) {
+            p.deskY = Infinity;
+            const desk = this.rectByKey.get('wdesk');
+            if (desk && this.onWallpaper(p.x, p.y)) {
+              this.addBead(desk, p.x, p.y, rand(1.2, 3.0) * Math.sqrt(this.settings.size));
+              this.addSpray(p.x, p.y - 1, rand(-55, 55), -rand(50, 130), true);
               removeAt(ps, i);
               continue;
             }
@@ -1640,7 +1824,7 @@
         this.addChunk(x, y, rand(-20, 20), 0, 60, null);
         return;
       }
-      this.particles.push({ kind: DROP, x, y, px: x, py: y, vx: 0, vy: 120, term: 700, depth: 0.5, glassY: Infinity, skip: null });
+      this.particles.push({ kind: DROP, x, y, px: x, py: y, vx: 0, vy: 120, term: 700, depth: 0.5, glassY: Infinity, deskY: Infinity, skip: null });
     }
 
     // --- melting and lightning
@@ -1722,7 +1906,6 @@
       this.drawSnowmen();
 
       this.plow.draw(ctx);
-      this.drawDrops();
       this.drawLeaves();
       ctx.setTransform(d, 0, 0, d, 0, 0);
       if (this.settings.sunMoon) this.drawSunMoon();
@@ -1771,6 +1954,10 @@
         ctx.restore();
       }
 
+      // Falling rain streaks pass in front of everything, so rain is visible over windows
+      // too. The behind-windows mask only hides snow and splashes, not the rain lines.
+      ctx.setTransform(d, 0, 0, d, 0, 0);
+      this.drawDrops();
       // Raindrops on window glass belong on the glass. Draw them after the behind-windows
       // mask so it does not erase them.
       this.drawBeads();
@@ -1922,8 +2109,8 @@
           ctx.lineTo(p.x - p.vx * k, p.y - p.vy * k);
         }
         if (!any) continue;
-        ctx.strokeStyle = `rgba(190, 205, 228, ${0.22 + layer * 0.16})`;
-        ctx.lineWidth = (0.6 + layer * 0.35) * size;
+        ctx.strokeStyle = `rgba(198, 214, 238, ${0.28 + layer * 0.18})`;
+        ctx.lineWidth = (0.8 + layer * 0.4) * size;
         ctx.stroke();
       }
     }
@@ -1936,7 +2123,9 @@
         if (!rect) continue;
         const x = rect.x + b.ox;
         const y = rect.y + b.oy;
-        if (this.glassAt(x, y) !== rect) continue; // covered by something in front
+        if (rect.id === 'desk') {
+          if (!this.onWallpaper(x, y)) continue; // hidden by a window or the taskbar
+        } else if (this.glassAt(x, y) !== rect) continue; // covered by something in front
         if (b.splat) {
           this.drawSplat(x, y, b);
           continue;
@@ -2159,9 +2348,20 @@
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.r * 1.05, 0, TAU);
           ctx.fill();
-        } else {
+        } else if (p.kind === SPRAY || p.r < 0.85) {
+          // Powder and tiny far flakes are soft specks.
           const d = p.r * 3.2;
           ctx.drawImage(sprite, p.x - d / 2, p.y - d / 2, d, d);
+        } else {
+          // Bigger flakes are six-armed crystals that drift and turn as they fall.
+          const d = p.r * 4.4;
+          const crystal = this.flakeCrystals[p.crystal % CRYSTALS];
+          const rot = p.phase + this.time * (0.25 + p.depth * 0.45);
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(rot);
+          ctx.drawImage(crystal, -d / 2, -d / 2, d, d);
+          ctx.restore();
         }
       }
       ctx.globalAlpha = 1;

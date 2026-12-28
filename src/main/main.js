@@ -303,6 +303,7 @@ function engineSettings() {
     speed: settings.speed,
     opacity: settings.opacity,
     collectOnWindows: settings.collectOnWindows,
+    rainOnGlass: settings.rainOnGlass,
     collectOnDock: settings.collectOnDock,
     behindWindows: settings.behindWindows,
     behindTaskbar: settings.behindTaskbar,
